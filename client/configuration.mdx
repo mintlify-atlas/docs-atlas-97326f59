@@ -1,0 +1,241 @@
+---
+title: "Client Configuration"
+description: "Configure the VpnHood client with ClientOptions and AppOptions"
+---
+
+VpnHood exposes two configuration objects depending on which layer you are working at:
+
+- **`ClientOptions`** — passed directly to `VpnHoodClient`. Controls every aspect of the tunneling engine.
+- **`AppOptions`** — passed to `VpnHoodApp`. Controls app-level concerns such as storage paths, timeouts, ad providers, and update checking.
+
+## ClientOptions
+
+`ClientOptions` is defined in `VpnHood.Core.Client.Abstractions`. All required fields must be provided; all other fields have sensible defaults.
+
+### Minimal configuration
+
+```csharp
+using VpnHood.Core.Client.Abstractions;
+
+var options = new ClientOptions {
+    AccessKey  = "vh://eyJ2Ijo0...",   // your server access key
+    ClientId   = Guid.NewGuid().ToString(),
+    AppName    = "MyVpnApp"
+};
+```
+
+### Required fields
+
+<ParamField path="AccessKey" type="string" required>
+  The `vh://` access key string obtained from your VpnHood server. This encodes the server endpoints, token, and encryption secrets. The constant `ClientOptions.SampleAccessKey` contains a working demo key you can use during development.
+</ParamField>
+
+<ParamField path="ClientId" type="string" required>
+  A stable, unique identifier for this client installation. Used by the server to resume sessions and track usage. Typically a `Guid` serialised to a string, persisted across app restarts.
+</ParamField>
+
+<ParamField path="AppName" type="string" required>
+  The application name reported to the server and used in log entries. Set this to your app's display name.
+</ParamField>
+
+### Protocol and transport
+
+<ParamField path="ChannelProtocol" type="ChannelProtocol" default="Tcp">
+  Selects the tunneling protocol. Accepted values: `ChannelProtocol.Tcp`, `ChannelProtocol.Udp`, `ChannelProtocol.Quic`. See [Protocols](/client/protocols) for a full comparison.
+</ParamField>
+
+<ParamField path="UseTcpProxy" type="bool" default="false">
+  When `true`, TCP connections inside the tunnel are proxied individually rather than being sent through the packet channel. This improves reliability on networks where deep-packet inspection is aggressive.
+</ParamField>
+
+<ParamField path="DropUdp" type="bool" default="false">
+  When `true`, UDP packets from apps on the device are dropped rather than tunnelled. Useful when you want to force all traffic through TCP.
+</ParamField>
+
+<ParamField path="DropQuic" type="bool" default="false">
+  When `true`, QUIC packets (UDP port 443/80) from apps are dropped, forcing those apps to fall back to TCP. This can improve reliability with apps like Chrome that prefer QUIC.
+</ParamField>
+
+### Timeouts
+
+<ParamField path="ConnectTimeout" type="TimeSpan" default="TimeSpan.FromSeconds(30)">
+  How long to wait for a single TCP connection attempt to the server before declaring it unreachable.
+</ParamField>
+
+<ParamField path="SessionTimeout" type="TimeSpan" default="TimeSpan.FromDays(3)">
+  How long an inactive session is kept alive on the server before it is discarded. A reconnect after this period will start a fresh session.
+</ParamField>
+
+<ParamField path="UnstableTimeout" type="TimeSpan" default="TimeSpan.FromSeconds(60)">
+  How long the client waits in a degraded state before transitioning to `Waiting` and pausing the connection.
+</ParamField>
+
+<ParamField path="AutoWaitTimeout" type="TimeSpan" default="TimeSpan.FromSeconds(30)">
+  How long the client waits in the `Waiting` state before attempting to reconnect automatically.
+</ParamField>
+
+### Network routing
+
+<ParamField path="IncludeLocalNetwork" type="bool" default="false">
+  When `false` (default), traffic to RFC-1918 private ranges (192.168.x.x, 10.x.x.x, 172.16–31.x.x) bypasses the VPN tunnel and goes directly to the local network. Set to `true` to route all traffic including local network through the tunnel.
+</ParamField>
+
+<ParamField path="DnsServers" type="IPAddress[]?" default="null">
+  Override the DNS servers used inside the tunnel. When `null`, the server supplies its own DNS resolvers. Example: `new[] { IPAddress.Parse("1.1.1.1"), IPAddress.Parse("8.8.8.8") }`.
+</ParamField>
+
+<ParamField path="IncludeIpRangesByApp" type="IpRange[]" default="All IPs">
+  IP ranges that are routed through the tunnel at the application (proxy) level. Defaults to all IP space. Narrow this list to implement IP-based split tunneling without touching the VPN adapter routes.
+</ParamField>
+
+<ParamField path="BlockIpRangesByApp" type="IpRange[]" default="[]">
+  IP ranges that are actively blocked at the application level (packets are dropped). Takes precedence over `IncludeIpRangesByApp`.
+</ParamField>
+
+<ParamField path="IncludeIpRangesByDevice" type="IpRange[]" default="All IPs">
+  IP ranges added as routes on the VPN adapter. Only traffic destined for these ranges is captured by the adapter at all. Adjust this when you want entire IP blocks to bypass the VPN at the kernel level.
+</ParamField>
+
+### App-level split tunneling
+
+<ParamField path="ExcludeApps" type="string[]?" default="null">
+  Package names (Android) or executable names (Windows/Linux) of apps whose traffic should bypass the VPN entirely. When non-null, all other apps are tunnelled.
+</ParamField>
+
+<ParamField path="IncludeApps" type="string[]?" default="null">
+  Package names or executable names of the only apps whose traffic should be tunnelled. All other apps bypass the VPN. Mutually exclusive with `ExcludeApps`; only one should be set.
+</ParamField>
+
+### Server selection
+
+<ParamField path="ServerLocation" type="string?" default="null">
+  A location hint such as `"US/NewYork"` or `"DE/Berlin"` passed to the server finder. When `null`, the client connects to whichever server endpoint responds fastest.
+</ParamField>
+
+<ParamField path="DomainFilterPolicy" type="DomainFilterPolicy" default="new DomainFilterPolicy()">
+  Controls domain-based filtering. Contains three lists — `Includes`, `Excludes`, and `Blocks` — each accepting domain name patterns. See [Split Tunneling](/client/split-tunneling) for details.
+</ParamField>
+
+### Performance tuning
+
+<ParamField path="MaxPacketChannelCount" type="int" default="4">
+  Maximum number of simultaneous packet channels open to the server. More channels can improve throughput on high-latency links.
+</ParamField>
+
+<ParamField path="MinPacketChannelTimespan" type="TimeSpan" default="5 minutes">
+  Minimum lifetime of a packet channel before the client considers replacing it.
+</ParamField>
+
+<ParamField path="MaxPacketChannelTimespan" type="TimeSpan" default="10 minutes">
+  Maximum lifetime of a packet channel. The client rotates channels within this window to avoid long-lived connections being flagged by firewalls.
+</ParamField>
+
+### Full configuration example
+
+```csharp
+using System.Net;
+using VpnHood.Core.Client.Abstractions;
+using VpnHood.Core.Toolkit.Net;
+
+var options = new ClientOptions {
+    // Required
+    AccessKey  = "vh://eyJ2Ijo0...",
+    ClientId   = myPersistedClientId,
+    AppName    = "MyVpnApp",
+
+    // Protocol
+    ChannelProtocol = ChannelProtocol.Tcp,
+    UseTcpProxy     = true,
+    DropQuic        = true,   // force QUIC-capable apps back to TCP
+
+    // Timeouts
+    ConnectTimeout = TimeSpan.FromSeconds(20),
+    SessionTimeout = TimeSpan.FromDays(7),
+
+    // Network
+    IncludeLocalNetwork = false,
+    DnsServers = [IPAddress.Parse("1.1.1.1"), IPAddress.Parse("1.0.0.1")],
+
+    // App-level split tunneling (exclude only)
+    ExcludeApps = ["com.example.streamingapp"],
+
+    // Domain filtering
+    DomainFilterPolicy = new DomainFilterPolicy {
+        Excludes = ["internal.corp.example.com"],   // bypass VPN
+        Blocks   = ["ads.malware-tracker.example"]  // drop entirely
+    },
+
+    // Server preference
+    ServerLocation = "US/NewYork"
+};
+
+var client = new VpnHoodClient(adapter, socketFactory, null, storageFolder, tracker, options);
+await client.ConnectAsync(cancellationToken);
+```
+
+## AppOptions
+
+`AppOptions` is defined in `VpnHood.AppLib` and is passed to `VpnHoodApp.Init(...)`. It wraps many `ClientOptions` defaults and adds app-level concerns.
+
+```csharp
+using VpnHood.AppLib;
+
+var appOptions = new AppOptions(
+    appId: "com.example.myvpnapp",
+    storageFolderName: "MyVpnApp",
+    isDebugMode: false)
+{
+    // How long before showing unstable UI
+    UnstableTimeout = TimeSpan.FromSeconds(60),
+
+    // Connection attempt timeout at the app level
+    ConnectTimeout = TimeSpan.FromMinutes(4),
+
+    // Let the app auto-detect device location for country split tunneling
+    UseInternalLocationService = true,
+    UseExternalLocationService = true,
+
+    // Pre-load access keys visible in the profile picker
+    AccessKeys = ["vh://eyJ2Ijo0..."],
+
+    // Disable anonymous analytics
+    LogAnonymous = false
+};
+```
+
+Key `AppOptions` fields:
+
+| Field | Type | Default | Purpose |
+|---|---|---|---|
+| `StorageFolderPath` | `string` | Platform default | Where settings, logs, and state are persisted |
+| `SessionTimeout` | `TimeSpan` | 3 days | Passed through to `ClientOptions` |
+| `ConnectTimeout` | `TimeSpan` | 4 minutes | App-level connection attempt budget |
+| `UnstableTimeout` | `TimeSpan` | 60 seconds | Time before showing unstable state |
+| `AutoWaitTimeout` | `TimeSpan` | 30 seconds | Auto-resume delay after pause |
+| `UseInternalLocationService` | `bool` | `true` | Use built-in IP geolocation |
+| `UseExternalLocationService` | `bool` | `true` | Query external location APIs |
+| `AccessKeys` | `string[]` | `[]` | Default server access keys |
+| `IsAddAccessKeySupported` | `bool` | `true` | Allow users to add their own keys |
+| `IsLocalNetworkSupported` | `bool` | `false` | Expose local-network toggle in UI |
+| `AutoDiagnose` | `bool` | `true` | Run diagnostics on connection failure |
+| `DisconnectOnDispose` | `bool` | `false` | Disconnect when `VpnHoodApp` is disposed |
+
+## Configuration Files
+
+`VpnHoodClient` persists its runtime state and configuration to the storage folder using well-known file names:
+
+| Constant | File | Contents |
+|---|---|---|
+| `ClientOptions.VpnConfigFileName` | `vpn.config` | Serialised `ClientOptions` |
+| `ClientOptions.VpnStatusFileName` | `vpn.status` | Current `ClientState` and session info |
+| `ClientOptions.VpnLogFileName` | `vpn.log` | Rotating diagnostic log |
+
+<Note>
+  When using `VpnHoodApp`, settings are persisted as `AppSettings` / `UserSettings` JSON files in the `StorageFolderPath`. You do not need to read or write `vpn.config` directly.
+</Note>
+
+## Related
+
+<Card title="Split Tunneling" icon="split" href="/client/split-tunneling">
+  Detailed guide to IP-based, app-based, and domain-based split tunneling options
+</Card>

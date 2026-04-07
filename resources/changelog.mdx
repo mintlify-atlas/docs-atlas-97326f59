@@ -1,0 +1,259 @@
+---
+title: "Changelog"
+description: "VpnHood version history and release notes"
+---
+
+<Note>
+  This page shows recent releases. For the complete version history, see the full
+  [CHANGELOG on GitHub](https://github.com/vpnhood/VpnHood/blob/main/CHANGELOG.md).
+</Note>
+
+## v7.7.797
+
+### Bug Fixes
+- Fixed UDP protocol issues on certain networks and devices
+- Fixed Google Play premium purchase issues
+- Fixed installation failure on some Android devices due to missing CPU architecture support
+
+### Updates
+- Allow retrieving premium code after in-app purchase via Google Play
+
+---
+
+## v7.7.792
+
+### Bug Fixes
+- Fixed crash on some Android devices at startup
+- Fixed reconnection required after network failure when using the TCP protocol
+
+### Updates
+- Translated country names
+
+---
+
+## v7.6.787
+
+### Features
+- Split Countries by Exclusion List
+- Protocol Version 11 — updated UDP protocol
+- Support for HTTP, HTTPS, SOCKS5, and SOCKS4 relay proxies
+
+### Bug Fixes
+- Fixed UDP issue on Android
+- Fixed Android Auto missing from the supported apps list
+
+### Updates
+- UDP protocol updated; clients must upgrade to the latest version
+
+---
+
+## v7.5.780
+
+### Bug Fixes
+- Fixed inability to connect to some servers when the client has IPv6 enabled
+
+---
+
+## v7.5.779
+
+### Bug Fixes
+- Fixed back button not working on some Android devices
+- Fixed PrivateDNS issue
+- Fixed crash after disconnecting on some devices
+
+---
+
+## v7.5.776
+
+### Bug Fixes
+- Fixed crash on some Android devices
+
+---
+
+## v7.5.771
+
+### Bug Fixes
+- Fixed diagnoser showing a wrong `NoErrorFoundException`
+- Fixed back button not working on some pages on Android
+
+### Updates
+- Upgraded to .NET 10
+
+### Improvements
+- Speed and stability improvements
+
+---
+
+## v7.3.767
+
+### Bug Fixes
+- Fixed remove premium code
+- Fixed unstable status indicator
+
+---
+
+## v7.3.766
+
+### Bug Fixes
+- Windows: Fixed clean up and disconnect on pressing the exit menu
+- Linux: Fixed adapter issue on EndeavourOS
+- Linux: Fixed startup failures on some Linux distributions
+- Fixed Auto Cloak mode when the server enforces it
+
+### Updates
+- Updated Protocol Page
+- Improved pages and UI
+
+---
+
+## v7.3.759
+
+### Features
+- Added French and Italian language support
+- Android: Detect when the VPN is disconnected by another VPN app
+- Added Badge Information Page on home screen
+
+### Bug Fixes
+- Linux: Fixed client stopping after 60 minutes
+- Linux: Prevented multiple instances from running simultaneously
+
+### Updates
+- Improved pages and UI
+
+---
+
+## v7.3.752
+
+### Features
+- Internal Ad Provider
+- Show more details in connection progress
+- Allow setting custom DNS servers
+- Add remote access to the VpnHood Client by debug commands
+
+### Bug Fixes
+- Fixed inability to close the Quick Launch pop-up on Android
+- Fixed false positive ad blocker detection on some devices
+- Fixed negative speed display issue
+- Fixed restoring the notification icon on Windows after restarting Windows Explorer
+- Fixed access to the local network when `IncludeLocalNetwork` is enabled
+- Fixed freeze on loading ads on some devices
+
+---
+
+## v7.3.748
+
+### Features
+- Detect device ad blocker using DNS over TLS
+- Allow disabling VpnHood Cloak mode
+- Smart prompt for user reviews
+
+### Updates
+- Improved ad loading performance
+- Load ads when DNS is configured
+- Increased connection timeout
+
+### Bug Fixes
+- Fixed in-app review flow
+- Fixed UDP Channel on Android
+
+---
+
+## v7.3.737
+
+### Features
+- Show unstable connection indicator
+- Custom server address per access token
+
+### Bug Fixes
+- Fixed preload ad in some regions
+- Fixed critical issue: random inability to connect at startup
+- Fixed internal crash in logger when closing the service
+- Fixed VpnService unreachable
+- Android: Fixed Always-on VPN
+
+### Updates
+- Android: Postpone asking for QuickLaunch permission
+
+---
+
+## v7.3.734
+
+### Bug Fixes
+- Fixed dropped broadcast packets
+- Fixed memory leak
+- Fixed inability to start VpnService
+
+### Improvements
+- Windows: Faster connection
+- Improved some error messages
+- Improved ad management
+
+---
+
+## v7.2.728
+
+### Features
+- Linux Client
+
+---
+
+## v7.1.725
+
+### Features
+- Support for reserve proxies like Cloudflare
+
+### Bug Fixes
+- Windows: Fixed Windows 10 compatibility
+
+### Improvements
+- Performance and stability
+
+---
+
+## v7.0.708
+
+### Bug Fixes
+- Fixed IPv6 ping
+
+### Updates
+- Use WinTun as the default TUN driver for Windows
+
+### Improvements
+- Drastically improved performance and stability
+- Drastically reduced memory usage
+
+---
+
+## v6.0.696
+
+### Features
+- Windows: Allow use of IPv6 even when client does not have a native IPv6 address
+
+### Bug Fixes
+- Fixed instability when pressing connect/disconnect buttons
+- Fixed up/down speed displayed in wrong positions
+- Android: Fixed VPN key remaining connected after disconnect
+
+### Improvements
+- Improved media streaming experience
+- Performance and stability
+- UDP speed
+
+---
+
+## v6.0.676
+
+### Features
+- Android: Separate process for VPN service
+- Android: Edge-to-Edge UI
+
+### Bug Fixes
+- Improved security by blocking multicast traffic
+- Fixed no internet connection on some devices
+- Android: Fixed menu appearing beneath system tray
+- Fixed ANR errors and crashes
+- Fixed connect/disconnect issues
+
+### Improvements
+- Virtual IP allocation
+- UI improvements

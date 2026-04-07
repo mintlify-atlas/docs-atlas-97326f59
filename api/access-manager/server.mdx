@@ -1,0 +1,389 @@
+---
+title: "Server Endpoints"
+description: "Server management endpoints your access manager must implement"
+---
+
+Server endpoints are called by the VpnHood server process itself — on startup, periodically during operation, and when ACME (Let's Encrypt) challenges need to be served.
+
+---
+
+## PUT /server/configure
+
+**Server_Configure** — called by the VpnHood server on startup and whenever it detects a configuration change is needed. Return the full server configuration in the response.
+
+**Request body:** `ServerInfo`
+
+<ParamField body="Version" type="string" required>
+  The VpnHood server application version (e.g., `"3.0.500"`).
+</ParamField>
+
+<ParamField body="EnvironmentVersion" type="string" required>
+  The .NET runtime version the server is running on.
+</ParamField>
+
+<ParamField body="PrivateIpAddresses" type="string[]" required>
+  List of private IP addresses on all network interfaces.
+</ParamField>
+
+<ParamField body="PublicIpAddresses" type="string[]" required>
+  List of public IP addresses detected by the server.
+</ParamField>
+
+<ParamField body="Status" type="ServerStatus" required>
+  Current server status snapshot. See [ServerStatus object](#serverstatus-object).
+</ParamField>
+
+<ParamField body="OsInfo" type="string">
+  Operating system name (e.g., `"Linux"`, `"Windows"`).
+</ParamField>
+
+<ParamField body="OsVersion" type="string">
+  Operating system version string.
+</ParamField>
+
+<ParamField body="MachineName" type="string">
+  Hostname of the server machine.
+</ParamField>
+
+<ParamField body="TotalMemory" type="integer">
+  Total physical memory on the server in bytes.
+</ParamField>
+
+<ParamField body="LogicalCoreCount" type="integer">
+  Number of logical CPU cores.
+</ParamField>
+
+<ParamField body="FreeUdpPortV4" type="integer">
+  An available UDP port for IPv4 — the server requests this for UDP listener setup.
+</ParamField>
+
+<ParamField body="FreeUdpPortV6" type="integer">
+  An available UDP port for IPv6.
+</ParamField>
+
+<ParamField body="NetworkInterfaceNames" type="string[]">
+  Names of all network interfaces on the server.
+</ParamField>
+
+<ParamField body="IsRestarted" type="boolean">
+  `true` if this configure call is the result of a server restart (vs. a reload).
+</ParamField>
+
+**Response:** `ServerConfig`
+
+```bash
+# Example: VpnHood server calls your access manager on startup
+PUT https://your-access-manager.example.com/server/configure
+Authorization: Bearer your-secret-token
+Content-Type: application/json
+
+{
+  "Version": "3.0.500",
+  "EnvironmentVersion": "8.0.0",
+  "PrivateIpAddresses": ["10.0.0.1", "172.16.0.1"],
+  "PublicIpAddresses": ["203.0.113.1"],
+  "Status": {
+    "SessionCount": 0,
+    "TcpConnectionCount": 0,
+    "UdpConnectionCount": 0,
+    "CpuUsage": 5,
+    "UsedMemory": 134217728,
+    "ThreadCount": 42,
+    "TunnelSpeed": { "Sent": 0, "Received": 0 }
+  },
+  "OsInfo": "Linux",
+  "OsVersion": "6.1.0",
+  "MachineName": "vpn-server-01",
+  "TotalMemory": 8589934592,
+  "LogicalCoreCount": 4,
+  "FreeUdpPortV4": 51820,
+  "FreeUdpPortV6": 51821,
+  "IsRestarted": true
+}
+```
+
+Example response — return full configuration to the server:
+
+```json
+{
+  "ConfigCode": "config-hash-abc123",
+  "TcpEndPoints": ["0.0.0.0:443", "[::]:443"],
+  "UdpEndPoints": ["0.0.0.0:51820", "[::]:51821"],
+  "DnsServers": ["8.8.8.8", "8.8.4.4"],
+  "UpdateStatusInterval": "00:02:00",
+  "LogAnonymizer": true,
+  "TcpCongestionControl": "bbr",
+  "EnableHttp01Challenge": true,
+  "Session": {
+    "Timeout": "00:30:00",
+    "MaxPacketChannelCount": 8
+  },
+  "Tracking": {
+    "TrackClientIp": false,
+    "TrackLocalPort": false
+  },
+  "NetFilter": {
+    "IncludeIpRanges": [],
+    "ExcludeIpRanges": []
+  },
+  "Certificates": []
+}
+```
+
+---
+
+## PUT /server/status
+
+**Server_UpdateStatus** — periodic heartbeat sent by the VpnHood server to report load and flush session usage. Call frequency is controlled by `ServerConfig.UpdateStatusInterval` (default 2 minutes).
+
+**Request body:** `ServerStatus`
+
+<ParamField body="SessionCount" type="integer">
+  Number of active VPN sessions.
+</ParamField>
+
+<ParamField body="TcpConnectionCount" type="integer">
+  Number of active TCP connections in the tunnel.
+</ParamField>
+
+<ParamField body="UdpConnectionCount" type="integer">
+  Number of active UDP associations in the tunnel.
+</ParamField>
+
+<ParamField body="CpuUsage" type="integer | null">
+  CPU usage percentage (0–100).
+</ParamField>
+
+<ParamField body="UsedMemory" type="integer">
+  Bytes of memory currently in use by the server process.
+</ParamField>
+
+<ParamField body="AvailableMemory" type="integer | null">
+  Bytes of free memory available on the host.
+</ParamField>
+
+<ParamField body="TotalSwapMemory" type="integer | null">
+  Total swap memory in bytes.
+</ParamField>
+
+<ParamField body="AvailableSwapMemory" type="integer | null">
+  Available swap memory in bytes.
+</ParamField>
+
+<ParamField body="ThreadCount" type="integer">
+  Number of active threads in the server process.
+</ParamField>
+
+<ParamField body="TunnelSpeed" type="Traffic">
+  Current tunnel throughput (`Sent` and `Received` bytes per second).
+</ParamField>
+
+<ParamField body="TcpCongestionControl" type="string">
+  Active TCP congestion control algorithm (e.g., `"bbr"`, `"cubic"`).
+</ParamField>
+
+<ParamField body="ConfigCode" type="string">
+  The config code the server is currently running. If this differs from your desired config code, return an updated `ServerCommand` to trigger a reconfigure.
+</ParamField>
+
+<ParamField body="ConfigError" type="string">
+  If the server encountered an error applying the last configuration, the error message is reported here.
+</ParamField>
+
+<ParamField body="SessionUsages" type="SessionUsage[]">
+  Batch of session usage records since the last status update. Process these identically to `POST /session/usage` items.
+</ParamField>
+
+**Response:** `ServerCommand`
+
+<ResponseField name="ConfigCode" type="string">
+  The desired config code. If this differs from `ServerStatus.ConfigCode`, the server will call `PUT /server/configure` to fetch a new configuration.
+</ResponseField>
+
+<ResponseField name="SessionResponses" type="object">
+  A map from session ID to `SessionResponse` for any sessions whose state should be updated. Use this to terminate sessions (e.g., due to expired subscriptions) without waiting for the next usage report.
+</ResponseField>
+
+```bash
+PUT https://your-access-manager.example.com/server/status
+Authorization: Bearer your-secret-token
+Content-Type: application/json
+
+{
+  "SessionCount": 42,
+  "TcpConnectionCount": 85,
+  "UdpConnectionCount": 120,
+  "CpuUsage": 23,
+  "UsedMemory": 536870912,
+  "AvailableMemory": 2147483648,
+  "ThreadCount": 64,
+  "TunnelSpeed": { "Sent": 10485760, "Received": 52428800 },
+  "TcpCongestionControl": "bbr",
+  "ConfigCode": "config-hash-abc123",
+  "SessionUsages": [
+    { "SessionId": 12347, "Sent": 2097152, "Received": 10485760 }
+  ]
+}
+```
+
+Response (no config change needed):
+
+```json
+{
+  "ConfigCode": "config-hash-abc123",
+  "SessionResponses": {}
+}
+```
+
+Response (force reconfigure by changing config code):
+
+```json
+{
+  "ConfigCode": "config-hash-new456",
+  "SessionResponses": {
+    "99999": {
+      "ErrorCode": "AccessExpired",
+      "ErrorMessage": "Subscription has expired"
+    }
+  }
+}
+```
+
+---
+
+## GET /acme/{token}
+
+**Acme_GetHttp01KeyAuthorization** — serve a Let's Encrypt HTTP-01 challenge key authorization. The VpnHood server forwards ACME challenges to your access manager so you can issue TLS certificates.
+
+This endpoint is only called when `ServerConfig.EnableHttp01Challenge` is `true`.
+
+<ParamField path="token" type="string" required>
+  The ACME challenge token from Let's Encrypt.
+</ParamField>
+
+**Response:** `string` — the key authorization string to return to the ACME server
+
+```bash
+GET https://your-access-manager.example.com/acme/abc123challengetoken
+Authorization: Bearer your-secret-token
+```
+
+Response body (plain text):
+
+```
+abc123challengetoken.thumbprint-of-your-jwk
+```
+
+<Note>
+The VpnHood server receives the ACME challenge over HTTP on port 80 and proxies it to this endpoint. Your access manager should return the pre-computed key authorization. Consult the Let's Encrypt documentation for how to generate key authorizations.
+</Note>
+
+---
+
+## ServerConfig Object
+
+The full configuration returned by `PUT /server/configure`.
+
+<ResponseField name="ConfigCode" type="string">
+  An opaque code identifying this configuration version. The server includes it in status updates; if it changes, a reconfigure is triggered.
+</ResponseField>
+
+<ResponseField name="TcpEndPoints" type="string[]">
+  TCP endpoints the server should listen on (e.g., `["0.0.0.0:443", "[::]:443"]`). Defaults to port 443 on all interfaces.
+</ResponseField>
+
+<ResponseField name="UdpEndPoints" type="string[]">
+  UDP endpoints for the packet channel listener. Use port `0` to let the OS assign a port.
+</ResponseField>
+
+<ResponseField name="DnsServers" type="string[]">
+  DNS servers to advertise to clients. Defaults to Google DNS (`8.8.8.8`, `8.8.4.4`).
+</ResponseField>
+
+<ResponseField name="UpdateStatusInterval" type="string (ISO 8601 duration)">
+  How often the server should call `PUT /server/status`. Defaults to `"00:02:00"` (2 minutes).
+</ResponseField>
+
+<ResponseField name="LogAnonymizer" type="boolean">
+  Whether to anonymize sensitive data (IPs, hostnames) in server logs.
+</ResponseField>
+
+<ResponseField name="TcpCongestionControl" type="string">
+  TCP congestion control algorithm to apply (e.g., `"bbr"`). Set to `null` to use the OS default.
+</ResponseField>
+
+<ResponseField name="EnableHttp01Challenge" type="boolean">
+  Whether to proxy ACME HTTP-01 challenges to the access manager.
+</ResponseField>
+
+<ResponseField name="ServerSecret" type="string (base64)">
+  Optional shared secret for token signing. If omitted, a random secret is generated.
+</ResponseField>
+
+<ResponseField name="Certificates" type="CertificateData[]">
+  TLS certificates to use for the listeners. If empty, a self-signed certificate is generated.
+</ResponseField>
+
+<ResponseField name="Session" type="SessionOptions">
+  Session-level tuning parameters (timeouts, channel counts, etc.).
+</ResponseField>
+
+<ResponseField name="Tracking" type="TrackingOptions">
+  Controls what data is included in server-side session tracking.
+</ResponseField>
+
+<ResponseField name="NetFilter" type="NetFilterOptions">
+  Network filter rules controlling which IP ranges are routed through the tunnel.
+</ResponseField>
+
+---
+
+## ServerStatus Object
+
+<ResponseField name="SessionCount" type="integer">
+  Number of currently active VPN sessions.
+</ResponseField>
+
+<ResponseField name="TcpConnectionCount" type="integer">
+  Active TCP tunnel connections.
+</ResponseField>
+
+<ResponseField name="UdpConnectionCount" type="integer">
+  Active UDP tunnel associations.
+</ResponseField>
+
+<ResponseField name="CpuUsage" type="integer | null">
+  CPU usage percentage.
+</ResponseField>
+
+<ResponseField name="UsedMemory" type="integer">
+  Memory used by the server process in bytes.
+</ResponseField>
+
+<ResponseField name="AvailableMemory" type="integer | null">
+  Free system memory in bytes.
+</ResponseField>
+
+<ResponseField name="ThreadCount" type="integer">
+  Active thread count in the server process.
+</ResponseField>
+
+<ResponseField name="TunnelSpeed" type="Traffic">
+  Current tunnel throughput in bytes per second.
+</ResponseField>
+
+<ResponseField name="TcpCongestionControl" type="string | null">
+  Currently active TCP congestion control algorithm.
+</ResponseField>
+
+<ResponseField name="ConfigCode" type="string | null">
+  The config code the server is currently running.
+</ResponseField>
+
+<ResponseField name="ConfigError" type="string | null">
+  Error message from applying the last configuration, if any.
+</ResponseField>
+
+<ResponseField name="SessionUsages" type="SessionUsage[]">
+  Session usage records accumulated since the last status update.
+</ResponseField>

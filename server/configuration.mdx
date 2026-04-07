@@ -1,0 +1,242 @@
+---
+title: "Server configuration"
+description: "Configure the VpnHood server using appsettings.json."
+---
+
+The VpnHood server reads its configuration from `appsettings.json` at startup. Place this file in the `storage/` directory next to the server binary, or let the server generate a default one on first run.
+
+## File structure
+
+```json
+{
+  "HttpAccessManager": { ... },
+  "FileAccessManager": { ... },
+  "ServerConfig": { ... },
+  "AllowAnonymousTracker": true,
+  "LogLevel": "Information",
+  "ManagementSecret": "your-secret-here"
+}
+```
+
+Only one of `HttpAccessManager` or `FileAccessManager` should be set. If `HttpAccessManager` is present, it takes precedence and the built-in file-based manager is not used.
+
+## Top-level AppSettings fields
+
+<ParamField path="HttpAccessManager" type="object">
+  Configuration for an external HTTP access manager. When this field is present, the server delegates all session and user management to the specified REST API. Leave `null` (or omit) to use the built-in FileAccessManager. See [Access manager](/server/access-manager) for details.
+</ParamField>
+
+<ParamField path="FileAccessManager" type="object">
+  Configuration for the built-in file-based access manager. Omit this field to use defaults (tokens stored in `storage/access/`, listening on `0.0.0.0:443`). See [Access manager](/server/access-manager) for details.
+</ParamField>
+
+<ParamField path="ServerConfig" type="object">
+  Server-level configuration such as TCP/UDP endpoints, DNS servers, and congestion control. See [ServerConfig fields](#serverconfig-fields) below.
+</ParamField>
+
+<ParamField path="AllowAnonymousTracker" type="boolean" default="true">
+  Allow the server to send anonymous usage statistics (version, access manager type) via Google Analytics 4. Set to `false` to opt out.
+</ParamField>
+
+<ParamField path="LogLevel" type="string" default="Information">
+  Logging verbosity. Accepted values: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None`.
+</ParamField>
+
+<ParamField path="ManagementSecret" type="string">
+  A secret string used to authenticate management commands sent to the running server over the command listener socket. Optional; if omitted, no authentication is enforced for local management commands.
+</ParamField>
+
+<ParamField path="DownloadsPath" type="string">
+  Override the path where the server stores downloaded files. Defaults to `storage/downloads/`.
+</ParamField>
+
+## ServerConfig fields
+
+`ServerConfig` maps to the `ServerConfig` class and controls core networking behaviour. It is nested under the `"ServerConfig"` key in `appsettings.json`.
+
+<ParamField path="ServerConfig.TcpEndPoints" type="string[]" default='["0.0.0.0:443", "[::]:443"]'>
+  Array of TCP endpoints the server listens on, in `address:port` format. Both IPv4 and IPv6 any-address entries are active by default.
+</ParamField>
+
+<ParamField path="ServerConfig.UdpEndPoints" type="string[]" default='["0.0.0.0:0", "[::]:0"]'>
+  Array of UDP endpoints. Port `0` means the OS assigns an available port automatically.
+</ParamField>
+
+<ParamField path="ServerConfig.DnsServers" type="string[]">
+  Custom DNS servers to use when resolving client DNS requests. Defaults to Google DNS (`8.8.8.8`, `8.8.4.4`, `2001:4860:4860::8888`, `2001:4860:4860::8844`).
+</ParamField>
+
+<ParamField path="ServerConfig.LogAnonymizer" type="boolean" default="true">
+  When `true`, IP addresses in log output are anonymized (last octet zeroed). Set to `false` during debugging to log real IPs.
+</ParamField>
+
+<ParamField path="ServerConfig.TcpCongestionControl" type="string" default='"bbr"'>
+  The TCP congestion control algorithm to request from the OS. `"bbr"` is recommended for long-distance connections. Set to `null` to use the OS default.
+</ParamField>
+
+<ParamField path="ServerConfig.EnableHttp01Challenge" type="boolean" default="false">
+  Enable the ACME HTTP-01 challenge endpoint so the server can obtain and renew TLS certificates automatically via Let's Encrypt or a compatible ACME provider.
+</ParamField>
+
+<ParamField path="ServerConfig.UpdateStatusInterval" type="string">
+  How often the server reports its status back to the access manager. Accepts ISO 8601 duration strings (e.g., `"00:02:00"` for 2 minutes). Defaults to 120 seconds.
+</ParamField>
+
+<ParamField path="ServerConfig.AddListenerIpsToNetwork" type="string">
+  Controls which listener IPs are added to the virtual network adapter on Linux. Use `"*"` to add all listener IPs.
+</ParamField>
+
+<ParamField path="ServerConfig.SwapMemorySizeMb" type="number">
+  Configure a swap memory target in megabytes. Useful on memory-constrained Linux hosts.
+</ParamField>
+
+### Session options
+
+Session options are nested under `ServerConfig.Session`:
+
+<ParamField path="ServerConfig.Session.Timeout" type="string" default='"00:30:00"'>
+  Idle session timeout (ISO 8601 duration). Sessions inactive for longer than this are closed.
+</ParamField>
+
+<ParamField path="ServerConfig.Session.UdpTimeout" type="string" default='"00:01:00"'>
+  Timeout for inactive UDP flows.
+</ParamField>
+
+<ParamField path="ServerConfig.Session.TcpTimeout" type="string" default='"00:15:00"'>
+  Timeout for idle TCP connections.
+</ParamField>
+
+<ParamField path="ServerConfig.Session.MaxTcpChannelCount" type="number" default="1000">
+  Maximum number of concurrent TCP channels per server.
+</ParamField>
+
+<ParamField path="ServerConfig.Session.MaxUdpClientCount" type="number" default="500">
+  Maximum number of concurrent UDP clients.
+</ParamField>
+
+<ParamField path="ServerConfig.Session.NetScanLimit" type="number">
+  Maximum number of distinct destination IPs a single client may contact within `NetScanTimeout` before the NetScan protector triggers. Leave unset to disable NetScan protection.
+</ParamField>
+
+<ParamField path="ServerConfig.Session.NetScanTimeout" type="string">
+  Time window for the NetScan limit check (ISO 8601 duration).
+</ParamField>
+
+### Tracking options
+
+Traffic tracking is nested under `ServerConfig.Tracking`. All values default to `false` unless noted.
+
+<ParamField path="ServerConfig.Tracking.TrackClientIp" type="boolean" default="false">
+  Log the client's source IP address.
+</ParamField>
+
+<ParamField path="ServerConfig.Tracking.TrackDestinationIp" type="boolean" default="false">
+  Log the destination IP of each tunneled connection.
+</ParamField>
+
+<ParamField path="ServerConfig.Tracking.TrackDestinationPort" type="boolean" default="false">
+  Log the destination port.
+</ParamField>
+
+<ParamField path="ServerConfig.Tracking.TrackLocalPort" type="boolean" default="false">
+  Log the local server port used for each connection.
+</ParamField>
+
+<ParamField path="ServerConfig.Tracking.TrackUdp" type="boolean" default="true">
+  Include UDP connections in traffic tracking.
+</ParamField>
+
+<ParamField path="ServerConfig.Tracking.TrackTcp" type="boolean" default="true">
+  Include TCP connections in traffic tracking.
+</ParamField>
+
+<ParamField path="ServerConfig.Tracking.TrackIcmp" type="boolean" default="true">
+  Include ICMP packets in traffic tracking.
+</ParamField>
+
+### NetFilter options
+
+IP filtering is nested under `ServerConfig.NetFilter`:
+
+<ParamField path="ServerConfig.NetFilter.NetworkIsolation" type="boolean" default="true">
+  When enabled, each client session is isolated from other VPN clients — clients cannot route traffic to each other through the server.
+</ParamField>
+
+<ParamField path="ServerConfig.NetFilter.IncludeLocalNetwork" type="boolean" default="false">
+  Allow clients to reach the server's local network (LAN) through the tunnel.
+</ParamField>
+
+<ParamField path="ServerConfig.NetFilter.BlockIpV6" type="boolean" default="false">
+  Block all IPv6 traffic for tunneled clients.
+</ParamField>
+
+<ParamField path="ServerConfig.NetFilter.IncludeIpRanges" type="string[]">
+  Allowlist of IP ranges clients may reach. Traffic to IPs outside this list is dropped.
+</ParamField>
+
+<ParamField path="ServerConfig.NetFilter.ExcludeIpRanges" type="string[]">
+  Denylist of IP ranges clients may not reach. Takes effect after `IncludeIpRanges`.
+</ParamField>
+
+<ParamField path="ServerConfig.NetFilter.VpnAdapterIncludeIpRanges" type="string[]">
+  IP ranges to be added to the VPN adapter's routing table. Overrides the default (all IPs minus local network when `IncludeLocalNetwork` is false).
+</ParamField>
+
+<ParamField path="ServerConfig.NetFilter.VpnAdapterExcludeIpRanges" type="string[]">
+  IP ranges to exclude from the VPN adapter's routing table.
+</ParamField>
+
+## Complete example
+
+This is a typical production `appsettings.json` using the built-in FileAccessManager:
+
+```json
+{
+  "FileAccessManager": {
+    "TcpEndPoints": ["0.0.0.0:443", "[::]:443"],
+    "PublicEndPoints": null,
+    "SslCertificatesPassword": null,
+    "ServerTokenUrls": [],
+    "ReplyAccessKey": true
+  },
+  "ServerConfig": {
+    "LogAnonymizer": true,
+    "TcpCongestionControl": "bbr",
+    "AddListenerIpsToNetwork": "*",
+    "Session": {
+      "Timeout": "00:30:00",
+      "MaxTcpChannelCount": 1000,
+      "MaxUdpClientCount": 500
+    },
+    "Tracking": {
+      "TrackClientIp": false,
+      "TrackDestinationIp": false
+    },
+    "NetFilter": {
+      "NetworkIsolation": true,
+      "IncludeLocalNetwork": false,
+      "BlockIpV6": false
+    }
+  },
+  "AllowAnonymousTracker": true,
+  "LogLevel": "Information"
+}
+```
+
+And the same file configured to use an external HTTP access manager instead:
+
+```json
+{
+  "HttpAccessManager": {
+    "BaseUrl": "https://your-access-server.example.com/api/",
+    "Authorization": "Bearer YOUR_SECRET_TOKEN"
+  },
+  "ServerConfig": {
+    "LogAnonymizer": true,
+    "TcpCongestionControl": "bbr"
+  },
+  "LogLevel": "Information"
+}
+```
+
+See [Access manager](/server/access-manager) for more detail on configuring either access manager backend.

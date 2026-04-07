@@ -1,0 +1,130 @@
+---
+title: "Access tokens"
+description: "Create and manage VPN access tokens that clients use to connect."
+---
+
+An access token is a compact, self-contained credential that VpnHood clients use to locate and authenticate with a server. It encodes everything the client needs: the server's endpoint addresses, the TLS certificate fingerprint, an optional name, and URLs for fetching updated server information.
+
+<Note>
+  Treat access tokens as secrets. Anyone who holds a token can connect to your server and consume the traffic quota associated with it. Do not share tokens over unencrypted channels or commit them to public repositories.
+</Note>
+
+## What an access token contains
+
+Access tokens are serialised as a `vh://` URI. The payload is a Base64-encoded JSON object called a `Token`, which embeds a `ServerToken` structure.
+
+The `ServerToken` carries:
+
+| Field | Description |
+|---|---|
+| `HostEndPoints` | Array of `address:port` pairs — the server's public TCP endpoints. |
+| `HostName` | The TLS server name. Used for certificate validation. |
+| `HostPort` | The primary port (typically `443`). |
+| `Urls` | Optional array of HTTP URLs the client can poll to fetch an updated `ServerToken` when the primary endpoints are unreachable. |
+| `IsValidHostName` | Whether `HostName` is a real DNS name (`true`) or a placeholder (`false`). |
+
+When a client receives the `vh://` URI, it decodes the JSON, connects to one of the `HostEndPoints`, and presents the embedded token secret during the TLS handshake.
+
+## Creating tokens with the CLI
+
+When the server is running in FileAccessManager mode, use the `gen` subcommand to create tokens. You do not need to restart the server — tokens are active immediately.
+
+```bash
+dotnet VpnHoodServer.dll gen
+```
+
+This creates a token with default settings (name: `<NoName>`, max 2 clients, no traffic limit, never expires) and prints the resulting access key to the terminal.
+
+### gen options
+
+| Option | Description | Default |
+|---|---|---|
+| `-name <string>` | A human-readable label for this token. | `<NoName>` |
+| `-maxClient <int>` | Maximum number of simultaneous connections allowed. | `2` |
+| `-maxTraffic <int>` | Maximum traffic in megabytes. `0` means unlimited. | unlimited |
+| `-expire <date>` | Expiration date in `yyyy/MM/dd` format. | never |
+
+```bash
+# Create a token for a team of 5, capped at 50 GB, expiring end of year
+dotnet VpnHoodServer.dll gen -name "TeamVPN" -maxClient 5 -maxTraffic 51200 -expire 2026/12/31
+```
+
+The command prints full token details followed by the `vh://` access key:
+
+```
+The following token has been generated:
+
+--- Access Usage ---
+
+Sent: 0 B
+Received: 0 B
+
+--- Access Token ---
+
+HostEndPoints: 203.0.113.10:443
+HostName: abc123.token-me.vpnhood.com (Fake)
+HostPort: 443
+TokenUpdateUrls: NotSet
+
+--- AccessKey ---
+
+vh://eyJ...base64-encoded-token...
+```
+
+Share the `vh://` string with your users. They paste it into the VpnHood client's "Add server" dialog (or set it programmatically via `ClientOptions.AccessKey`).
+
+## Printing an existing token
+
+Use the `print` subcommand to view the details and access key of a token you have already created. You need the token's ID, which is shown when you generate it and stored as a filename in `storage/access/tokens/`.
+
+```bash
+dotnet VpnHoodServer.dll print <tokenId>
+```
+
+## The access key format
+
+The `vh://` access key is structured as:
+
+```
+vh://<Base64UrlEncoded(JSON token)>
+```
+
+The JSON token is a serialized `Token` object from `VpnHood.Core.Common.Tokens`. Clients use the standard VpnHood SDK to parse it:
+
+```csharp
+// ClientOptions.AccessKey accepts the vh:// string directly
+var clientOptions = new ClientOptions
+{
+    AccessKey = "vh://eyJ..."
+};
+```
+
+## Token update URLs
+
+If your server's IP address changes (for example, after a hosting migration), existing access keys would stop working because they encode the old IP. To avoid this, set `ServerTokenUrls` in `FileAccessManagerOptions`:
+
+```json
+{
+  "FileAccessManager": {
+    "ServerTokenUrls": [
+      "https://myserver.example.com/api/server-token"
+    ]
+  }
+}
+```
+
+These URLs are embedded in every generated access key. When a client cannot reach the primary endpoints, it polls each URL and expects to receive an updated `ServerToken` JSON object in the response body. Update the endpoint returned by that URL whenever your server IP changes — clients will recover without needing a new access key.
+
+<Tip>
+  Host the token update endpoint on infrastructure separate from the VPN server itself (for example, a CDN or a cheap web host), so it remains reachable even when the VPN server is offline.
+</Tip>
+
+## Token storage on disk
+
+With FileAccessManager, each token is stored as a JSON file in `storage/access/tokens/<tokenId>.json`. The file records the token definition and cumulative usage statistics (`Sent`, `Received` bytes).
+
+You can inspect or back up these files directly — they are plain JSON and human-readable. Do not edit them while the server is running.
+
+## Revoking a token
+
+To revoke a token, delete its file from `storage/access/tokens/`. Existing sessions using that token will be terminated on the next usage sync (within `Session.SyncInterval`, default 20 minutes). For immediate termination, restart the server after deleting the file.

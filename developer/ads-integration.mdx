@@ -1,0 +1,225 @@
+---
+title: "Ads integration"
+description: "Integrate ad providers using the IAppAdProvider interface"
+---
+
+VpnHood's AppLib layer has first-class support for advertising. Ads are used to gate free VPN access: a user watches an ad and receives a session extension in return. The system is provider-agnostic — you implement `IAppAdProvider` and register it in `AppOptions`.
+
+<Note>
+Ad integration is only available on Android. The `IUiContext` passed to `LoadAd` and `ShowAd` is an `AndroidUiContext` that wraps an Android `Activity`. Attempting to use ad providers on other platforms will result in a `PlatformNotSupportedException`.
+</Note>
+
+---
+
+## Architecture overview
+
+```
+VpnHoodApp
+ └── AppAdManager          orchestrates loading and showing ads
+      └── IAppAdProvider   your ad network implementation
+           ├── LoadAd()    pre-fetches the ad creative
+           └── ShowAd()    presents the ad and returns ShowAdResult
+```
+
+When the VPN server determines that a free session requires an ad, it transitions the client to `WaitingForAd`. `AppAdManager` picks an eligible registered provider, calls `LoadAd`, then `ShowAd`, and finally reports the result back to the server via `Session_AddUsage` with the `adData` verification string.
+
+---
+
+## The IAppAdProvider interface
+
+```csharp
+public interface IAppAdProvider : IDisposable
+{
+    string NetworkName { get; }
+    AppAdType AdType { get; }
+    Task LoadAd(IUiContext uiContext, CancellationToken cancellationToken);
+    Task<ShowAdResult> ShowAd(IUiContext uiContext, string? customData, CancellationToken cancellationToken);
+    DateTime? AdLoadedTime { get; }
+    TimeSpan AdLifeSpan { get; }
+}
+```
+
+<ParamField path="NetworkName" type="string">
+  Human-readable name of the ad network (e.g. `"AdMob"`). Used in logs and diagnostics.
+</ParamField>
+
+<ParamField path="AdType" type="AppAdType">
+  The type of ad this provider shows. Must match one of the `AppAdType` enum values.
+</ParamField>
+
+<ParamField path="LoadAd" type="Task">
+  Pre-fetches the ad creative. Call this before `ShowAd` to minimize latency. Throws if loading fails (e.g. no fill, network error).
+</ParamField>
+
+<ParamField path="ShowAd" type="Task<ShowAdResult>">
+  Presents the ad to the user and waits until it is dismissed.
+
+  - `customData` is a server-provided string for server-side verification (passed through to the ad network's SSV callback).
+  - Returns `ShowAdResult.Closed` when the user dismisses the ad, or `ShowAdResult.Clicked` when the user taps through.
+  - Throws `RewardNotEarnedException` if the user did not complete a rewarded ad.
+</ParamField>
+
+<ParamField path="AdLoadedTime" type="DateTime?">
+  The time the ad was last successfully loaded. `null` if no ad is loaded.
+</ParamField>
+
+<ParamField path="AdLifeSpan" type="TimeSpan">
+  How long a loaded ad remains valid. After this time elapses, the manager re-loads the ad before showing it.
+</ParamField>
+
+---
+
+## AppAdType enum
+
+```csharp
+public enum AppAdType
+{
+    InterstitialAd,  // full-screen ad, no reward
+    RewardedAd,      // full-screen ad, user earns a session extension
+    AppOpenAd        // shown when the app returns to the foreground
+}
+```
+
+| Value | When used |
+|---|---|
+| `InterstitialAd` | Displayed before a free session starts. The user must dismiss it to connect. |
+| `RewardedAd` | Displayed when the user explicitly opts in to watch an ad to extend their session. |
+| `AppOpenAd` | Shown on cold start or when the app comes to the foreground. |
+
+---
+
+## ShowAdResult enum
+
+```csharp
+public enum ShowAdResult
+{
+    Closed,   // user dismissed the ad normally
+    Clicked   // user tapped the ad's CTA
+}
+```
+
+For rewarded ads, a successful completion is indicated by the absence of a `RewardNotEarnedException` — the `ShowAdResult` value itself does not distinguish earned vs. not-earned.
+
+---
+
+## Built-in providers: AdMob
+
+The `VpnHood.AppLib.Android.Ads.AdMob` package provides three ready-made providers:
+
+<Tabs>
+  <Tab title="Interstitial">
+    ```csharp
+    using VpnHood.AppLib.Droid.Ads.VhAdMob;
+
+    var provider = AdMobInterstitialAdProvider.Create("ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY");
+    ```
+
+    Loads and shows a standard full-screen interstitial ad. No reward is issued.
+  </Tab>
+  <Tab title="Rewarded">
+    ```csharp
+    using VpnHood.AppLib.Droid.Ads.VhAdMob;
+
+    var provider = AdMobRewardedAdProvider.Create("ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY");
+    ```
+
+    Loads and shows a rewarded video. The provider waits for the `OnUserEarnedReward` callback before returning. If the reward is not received within `AdEarnedTimeout` (default 3 seconds after dismissal), a `RewardNotEarnedException` is thrown.
+  </Tab>
+  <Tab title="App Open">
+    ```csharp
+    using VpnHood.AppLib.Droid.Ads.VhAdMob;
+
+    var provider = AdMobAppOpenAdProvider.Create("ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY");
+    ```
+
+    Shows an App Open ad. Suitable for monetizing the moment the user launches or resumes the app.
+  </Tab>
+</Tabs>
+
+---
+
+## Registering ad providers in AppOptions
+
+Pass providers via `AppAdProviderItem` in `AppOptions.AdProviderItems`:
+
+```csharp
+using VpnHood.AppLib;
+using VpnHood.AppLib.Droid.Ads.VhAdMob;
+using VpnHood.AppLib.Services.Ads;
+
+var appOptions = new AppOptions("com.example.myvpn", "MyVpn", isDebugMode: false) {
+    AdProviderItems = [
+        new AppAdProviderItem {
+            AdProvider = AdMobInterstitialAdProvider.Create("ca-app-pub-XXX/interstitial-id"),
+        },
+        new AppAdProviderItem {
+            AdProvider = AdMobRewardedAdProvider.Create("ca-app-pub-XXX/rewarded-id"),
+        }
+    ]
+};
+```
+
+`AppAdManager` selects a provider at runtime based on:
+
+1. Whether the ad type is appropriate for the current context (interstitial for session start, rewarded for user-requested extension).
+2. Whether the provider has a valid loaded ad within its `AdLifeSpan`.
+
+---
+
+## How rewarded ads extend a session
+
+When a user watches a rewarded ad, the flow is:
+
+<Steps>
+  <Step title="User requests more time">
+    The client calls the rewarded ad endpoint. `AppAdManager` calls `LoadAd` then `ShowAd` on the rewarded provider.
+  </Step>
+  <Step title="Ad network issues a server-side callback">
+    The ad network (e.g. AdMob) sends an SSV (server-side verification) callback to a URL you configure in the AdMob dashboard. The `customData` field in that callback contains the session-specific string passed by `ShowAd`.
+  </Step>
+  <Step title="Your access manager verifies and extends the session">
+    When `Session_AddUsage` is called with a non-null `adData` parameter, your access manager can verify the SSV, confirm the reward, and increase the session's traffic quota or expiry time.
+  </Step>
+  <Step title="Client reconnects with extended access">
+    The access manager returns a new `AccessUsage` with the updated quota, and the VPN session continues.
+  </Step>
+</Steps>
+
+See [App REST API](/api/app) for the endpoint that triggers ad display from the web UI.
+
+---
+
+## Implementing a custom ad provider
+
+If you use a different ad network, implement `IAppAdProvider` directly:
+
+```csharp
+public class MyAdProvider : IAppAdProvider
+{
+    public string NetworkName => "MyNetwork";
+    public AppAdType AdType => AppAdType.RewardedAd;
+    public DateTime? AdLoadedTime { get; private set; }
+    public TimeSpan AdLifeSpan => TimeSpan.FromMinutes(60);
+
+    public async Task LoadAd(IUiContext uiContext, CancellationToken cancellationToken)
+    {
+        // Pre-fetch your ad creative
+        // Throw LoadAdException if loading fails
+        // Throw NoFillAdException if there is no ad available
+        AdLoadedTime = DateTime.Now;
+    }
+
+    public async Task<ShowAdResult> ShowAd(
+        IUiContext uiContext,
+        string? customData,
+        CancellationToken cancellationToken)
+    {
+        // Show the ad and wait for dismissal
+        // Throw ShowAdException if the ad cannot be shown
+        // Throw RewardNotEarnedException if reward was not earned (rewarded ads only)
+        return ShowAdResult.Closed;
+    }
+
+    public void Dispose() { }
+}
+```

@@ -1,0 +1,116 @@
+---
+title: "Client Overview"
+description: "An introduction to the VpnHood client library, its architecture, and capabilities"
+---
+
+VpnHood provides a fully managed .NET VPN client that can be embedded into any application. It handles all the details of tunneling, session management, protocol negotiation, and traffic routing, leaving you free to build your own UI on top.
+
+The client is designed around two distinct layers that you can use independently or together.
+
+## Architecture
+
+### Low-level: `VpnHoodClient`
+
+`VpnHoodClient` lives in the `VpnHood.Core.Client` package. It is the raw tunneling engine responsible for:
+
+- Opening a session with a VpnHood server using an access key (`vh://...`)
+- Managing packet channels over TCP, UDP, or QUIC
+- Applying IP-range filters and domain-based filtering
+- Routing traffic through a platform-supplied `IVpnAdapter`
+- Exposing a `StateChanged` event and a typed `ClientState` enum for lifecycle tracking
+
+You instantiate `VpnHoodClient` directly when you need complete control over the connection lifecycle, or when you are building a custom app framework on top of VpnHood.
+
+```csharp
+var client = new VpnHoodClient(
+    vpnAdapter: adapter,
+    socketFactory: socketFactory,
+    netFilter: null,
+    storageFolder: "/var/vpnhood",
+    tracker: null,
+    options: new ClientOptions {
+        AccessKey = "vh://...",
+        ClientId = Guid.NewGuid().ToString(),
+        AppName = "MyApp",
+        ChannelProtocol = ChannelProtocol.Tcp
+    });
+
+await client.Connect(cancellationToken);
+```
+
+### High-level: `VpnHoodApp`
+
+`VpnHoodApp` lives in the `VpnHood.AppLib.App` package. It wraps `VpnHoodClient` with a complete application skeleton that includes:
+
+- Persistent settings (`AppSettings`, `UserSettings`)
+- Client profile management (multiple server configurations)
+- Built-in diagnostics and auto-reconnect
+- Ad provider and billing interfaces
+- Culture / localisation provider
+- Country-level and domain-level split tunneling
+- Optional web UI
+
+`VpnHoodApp` is a singleton designed for consumer-facing VPN applications. Most developers building a finished VPN app should start here rather than using `VpnHoodClient` directly.
+
+## Client Features
+
+| Feature | Details |
+|---|---|
+| **One-click connect** | Single `ConnectAsync` call handles server discovery, protocol negotiation, and tunnel setup |
+| **Fast & secure tunneling** | End-to-end encrypted channels; traffic is indistinguishable from HTTPS |
+| **Undetectable** | Traffic is cloaked as standard HTTPS on port 443, passing deep-packet inspection |
+| **Multiple protocols** | TCP, UDP, QUIC, and Cloaked (disguised HTTPS) modes |
+| **Split tunneling** | Per-app and per-IP filtering at both the application and device level |
+| **Custom DNS** | Override DNS servers via `ClientOptions.DnsServers` or the `DnsMode` setting |
+| **Multi-platform** | Windows 10/11 x64, Linux, Android (phone & TV) |
+| **Multi-language** | Culture provider interface for full UI localisation |
+| **IPv4 / IPv6** | Dual-stack support throughout the tunneling stack |
+
+## Platform VPN Adapters
+
+The tunneling core is decoupled from the operating system through the `IVpnAdapter` interface. Platform-specific implementations are shipped as separate NuGet packages:
+
+| Platform | Package | Mechanism |
+|---|---|---|
+| **Windows** | `VpnHood.Core.VpnAdapters.WinDivert` | WinDivert kernel driver intercepts packets at the network layer |
+| **Windows (alt)** | `VpnHood.Core.VpnAdapters.WinTun` | WinTun virtual network adapter |
+| **Linux** | `VpnHood.Core.VpnAdapters.LinuxTun` | TUN device via kernel tun/tap interface |
+| **Android** | `VpnHood.Core.VpnAdapters.AndroidTun` | Android VpnService TUN descriptor |
+
+Each adapter implements `IVpnAdapter`, which exposes `Start`, `Stop`, socket protection, and NAT capability flags. You pass the adapter to `VpnHoodClient` at construction time; the client never calls OS APIs directly.
+
+## Client Lifecycle States
+
+The `ClientState` enum tracks every stage of the connection:
+
+| State | Meaning |
+|---|---|
+| `None` | Not yet started |
+| `Initializing` | Setting up internal components |
+| `ValidatingProxies` | Checking TCP proxy availability |
+| `FindingReachableServer` | Locating a reachable server endpoint |
+| `FindingBestServer` | Selecting the optimal server |
+| `Connecting` | Establishing the tunnel session |
+| `Connected` | Tunnel is active |
+| `Unstable` | Connection is degraded; attempting recovery |
+| `Waiting` | Paused, will auto-resume |
+| `WaitingForAd` | Waiting for ad completion (AppLib feature) |
+| `Disconnecting` | Tearing down the session |
+| `Disposed` | Client has been disposed |
+
+## Explore Further
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="box" href="/client/installation">
+    Add VpnHood NuGet packages to your project
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/client/configuration">
+    Configure ClientOptions and AppOptions
+  </Card>
+  <Card title="Split Tunneling" icon="split" href="/client/split-tunneling">
+    Route only specific traffic through the VPN
+  </Card>
+  <Card title="Protocols" icon="network-wired" href="/client/protocols">
+    Understand TCP, UDP, and QUIC tunneling modes
+  </Card>
+</CardGroup>

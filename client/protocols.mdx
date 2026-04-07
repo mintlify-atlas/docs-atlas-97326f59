@@ -1,0 +1,207 @@
+---
+title: "Protocols"
+description: "Understanding VpnHood's tunneling protocols: TCP, UDP, and QUIC"
+---
+
+VpnHood multiplexes all device traffic over a single encrypted connection to the server, called a *packet channel*. Three transport protocols are available for that channel, each with different trade-offs between compatibility, performance, and latency.
+
+The active protocol is controlled by `ClientOptions.ChannelProtocol` and can be read or changed at runtime via the `VpnHoodClient.ChannelProtocol` property.
+
+## Protocol Overview
+
+```csharp
+using VpnHood.Core.Client.Abstractions;
+
+// Set at construction time
+var options = new ClientOptions {
+    AccessKey       = "vh://...",
+    ClientId        = clientId,
+    AppName         = "MyApp",
+    ChannelProtocol = ChannelProtocol.Tcp   // Tcp | Udp | Quic
+};
+
+// Or change at runtime (takes effect on the next channel rotation)
+client.ChannelProtocol = ChannelProtocol.Udp;
+```
+
+The `ChannelProtocol` enum is defined as:
+
+```csharp
+public enum ChannelProtocol
+{
+    Quic,
+    Udp,
+    Tcp
+}
+```
+
+## Protocol Details
+
+<AccordionGroup>
+  <Accordion title="TCP — Maximum Compatibility">
+    **`ChannelProtocol.Tcp`** is the default protocol and the most widely supported option.
+
+    ### How it works
+
+    VpnHood opens one or more long-lived TCP connections to the server on port 443. All device packets — regardless of their original protocol (UDP, TCP, ICMP) — are encapsulated inside these TCP streams.
+
+    To make the connection indistinguishable from ordinary HTTPS, the VpnHood handshake mimics a TLS ClientHello. Firewalls and deep-packet inspection systems see what appears to be normal browser traffic to a well-known hostname (by default `download.microsoft.com`). This is the **Cloaked** mode described in the README.
+
+    ### When to use TCP
+
+    - Behind corporate firewalls or hotel/airport networks that block non-standard ports or protocols
+    - On networks that perform aggressive deep-packet inspection
+    - When UDP is explicitly blocked or rate-limited
+    - As the safest fallback when other protocols fail
+
+    ### Performance characteristics
+
+    TCP-over-TCP creates a well-known issue: inner TCP connections (the tunnelled apps' traffic) compete with the outer TCP channel for retransmission. This *TCP meltdown* can reduce throughput under packet loss. VpnHood mitigates this by tuning channel lifespans (`MinPacketChannelTimespan` / `MaxPacketChannelTimespan`) and rotating connections before they degrade.
+
+    ### Configuration example
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey       = "vh://...",
+        ClientId        = clientId,
+        AppName         = "MyApp",
+        ChannelProtocol = ChannelProtocol.Tcp,
+        UseTcpProxy     = true,    // proxy individual TCP connections for better reliability
+        DropQuic        = true,    // prevent apps from using QUIC (forces TCP fallback in browser)
+        MaxPacketChannelCount = 4  // allow up to 4 parallel channels for throughput
+    };
+    ```
+  </Accordion>
+  <Accordion title="UDP — Better Performance">
+    **`ChannelProtocol.Udp`** carries the packet channel over UDP datagrams, eliminating the TCP-over-TCP overhead.
+
+    ### How it works
+
+    VpnHood opens a UDP socket to the server on port 443 (the same port used for DTLS/QUIC in legitimate traffic). Device packets are encapsulated in UDP datagrams with a lightweight VpnHood framing header. Because UDP is connectionless, there is no retransmission at the channel level — retransmission of individual TCP flows inside the tunnel is handled by the apps themselves.
+
+    ### When to use UDP
+
+    - On networks where UDP to port 443 is permitted
+    - When you need better throughput than TCP can provide, especially on high-latency links
+    - For gaming or real-time applications tunnelled through the VPN, where lower latency matters
+    - When the server and client are on reasonably reliable network paths (low packet loss)
+
+    ### Performance characteristics
+
+    UDP tunneling avoids TCP meltdown. Throughput is typically 10–30 % higher than TCP on the same link. Latency is lower because there is no head-of-line blocking from retransmission.
+
+    The trade-off is that some networks silently drop or throttle UDP — especially corporate Wi-Fi, carrier-grade NAT, and some mobile networks. VpnHood will stall if UDP is blocked; you should have a fallback strategy (retry with TCP).
+
+    ### Configuration example
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey       = "vh://...",
+        ClientId        = clientId,
+        AppName         = "MyApp",
+        ChannelProtocol = ChannelProtocol.Udp
+    };
+    ```
+  </Accordion>
+  <Accordion title="QUIC — Lowest Latency">
+    **`ChannelProtocol.Quic`** uses the IETF QUIC protocol (RFC 9000) as the packet channel transport.
+
+    ### How it works
+
+    QUIC runs over UDP and adds its own reliable, multiplexed, encrypted streams on top. VpnHood uses a single QUIC connection with multiple streams as the packet channel. Because QUIC was designed with head-of-line blocking elimination in mind, independent tunnelled flows do not block each other even when packets are lost.
+
+    QUIC also performs the TLS handshake as part of the connection setup, making the first-packet latency lower than TCP+TLS.
+
+    ### When to use QUIC
+
+    - On modern networks (5G, fibre) where QUIC is not blocked
+    - For interactive workloads that are sensitive to latency (video calls, gaming)
+    - When connecting to servers in geographically distant regions where round-trip time is high
+    - As a performance upgrade over UDP on networks that support it
+
+    ### Performance characteristics
+
+    QUIC provides the lowest latency of the three protocols on well-behaved networks. It handles packet reordering and loss more gracefully than bare UDP because its congestion control and acknowledgement are per-stream rather than per-connection.
+
+    QUIC requires operating system and network support. On older Android versions or Linux kernels without `SO_ZEROCOPY`, performance gains may be smaller. Some networks that allow generic UDP block QUIC specifically.
+
+    ### Configuration example
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey       = "vh://...",
+        ClientId        = clientId,
+        AppName         = "MyApp",
+        ChannelProtocol = ChannelProtocol.Quic
+    };
+    ```
+
+    <Note>
+      QUIC availability depends on the server configuration. If the server does not advertise QUIC support, the client will fall back to the next available protocol.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+## Cloaked Mode
+
+All three protocols include cloaking — traffic is disguised to look like legitimate HTTPS. The server endpoint is presented as a well-known HTTPS host (by default `download.microsoft.com`), and the VpnHood handshake is embedded after a valid-looking TLS ClientHello.
+
+This makes VpnHood resistant to:
+
+- **Port-based blocking** — traffic runs on port 443
+- **Protocol fingerprinting** — the initial bytes match standard TLS
+- **SNI-based blocking** — the SNI value is a trusted CDN hostname
+
+Cloaking is always active regardless of which `ChannelProtocol` you choose. There is no separate "Cloaked" protocol value in the enum; it is a property of the handshake layer.
+
+## Protocol Selection in UserSettings (AppLib)
+
+When using `VpnHoodApp`, the active protocol is stored in `UserSettings.ChannelProtocol` and survives app restarts:
+
+```csharp
+using VpnHood.Core.Client.Abstractions;
+
+// Set by the user from a settings screen
+app.UserSettings.ChannelProtocol = ChannelProtocol.Udp;
+app.Settings.Save();
+```
+
+The default is `ChannelProtocol.Tcp`.
+
+## Comparison Table
+
+| | TCP | UDP | QUIC |
+|---|---|---|---|
+| **Compatibility** | Excellent | Good | Modern networks |
+| **Latency** | Moderate | Low | Lowest |
+| **Throughput** | Good | Better | Best |
+| **Firewall penetration** | Best | Moderate | Moderate |
+| **TCP-over-TCP overhead** | Yes | No | No |
+| **Fallback on packet loss** | App-level retransmit | App-level retransmit | Per-stream retransmit |
+| **Recommended for** | Strict firewalls | General use | Low-latency workloads |
+
+## Controlling UDP/QUIC Inside the Tunnel
+
+Separately from the channel protocol, you can also control whether apps inside the tunnel are allowed to use UDP and QUIC for their own connections:
+
+<ParamField path="DropUdp" type="bool" default="false">
+  When `true`, UDP datagrams from tunnelled apps are dropped. Forces all tunnelled apps to use TCP only.
+</ParamField>
+
+<ParamField path="DropQuic" type="bool" default="false">
+  When `true`, UDP packets to port 443 (QUIC) from tunnelled apps are dropped. Browsers and other apps that prefer QUIC will fall back to TLS/TCP. This can improve overall tunnel reliability when the channel protocol is TCP.
+</ParamField>
+
+```csharp
+// Force all tunnelled app traffic to TCP, even if apps prefer UDP/QUIC
+var options = new ClientOptions {
+    AccessKey       = "vh://...",
+    ClientId        = clientId,
+    AppName         = "MyApp",
+    ChannelProtocol = ChannelProtocol.Tcp,
+    DropUdp         = false,  // allow UDP for apps like DNS, gaming
+    DropQuic        = true    // block browser QUIC; Chrome/Firefox fall back to TCP
+};
+```
+
+These settings are independent of `ChannelProtocol`. You can, for example, use `ChannelProtocol.Udp` for the VpnHood channel while still allowing apps inside the tunnel to use their own UDP sockets.

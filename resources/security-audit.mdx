@@ -1,0 +1,78 @@
+---
+title: "Security Audit"
+description: "VpnHood's Open Tech Fund security audit results"
+---
+
+VpnHood underwent a comprehensive security audit conducted by the **Open Tech Fund**, an independent organization that funds security research and audits for open-source privacy tools used by at-risk communities worldwide.
+
+<Note>
+  Read the full audit report at the Open Tech Fund:
+  [VpnHood Security Audit Results](https://www.opentech.fund/security-safety-audits/vpnhood-security-audit-results/)
+</Note>
+
+## What the Audit Covered
+
+The audit evaluated the entire VpnHood stack — client, server, and the custom tunneling protocol — with a focus on the following areas:
+
+### Tunneling Protocol Security
+
+VpnHood implements its own tunneling protocol built on top of standard transport layers (TCP, UDP, and QUIC). The audit examined packet framing, session establishment, and the integrity guarantees of the protocol. The protocol uses TLS with certificate pinning (`CertificateHash` in `ServerToken`) to prevent man-in-the-middle attacks even against adversaries that can intercept TLS traffic.
+
+### Access Token Security
+
+Access tokens in VpnHood use the `vh://` URI scheme and are base64-encoded JSON structures (`Token` class, version 4). Each token contains:
+
+- A **shared secret** (`Secret` field) used for cryptographic session authentication
+- A **server secret** (`ServerToken.Secret`) used for AES-CBC encryption of server endpoint information
+- An **issuance timestamp** (`IssuedAt`) for replay-attack detection
+- A **certificate hash** (`CertificateHash`) for TLS certificate pinning
+
+The server-side token data is encrypted with AES-CBC (256-bit key, PKCS7 padding, random IV per encryption), meaning a compromised access key does not reveal the server's real IP addresses without the matching server secret.
+
+### Traffic Encryption
+
+All client-server traffic is encrypted end-to-end. VpnHood wraps tunneled packets inside TLS sessions over the chosen transport (TCP, UDP, or QUIC). The audit reviewed the encryption handshake, key derivation, and cipher suite selection across each supported protocol mode.
+
+### DPI Evasion Techniques
+
+VpnHood's **Cloaked** protocol mode disguises VPN traffic as ordinary HTTPS traffic, making it resistant to deep packet inspection (DPI) used by restrictive firewalls. The cloaked mode mimics standard TLS Client Hello patterns and uses a real hostname (`HostName` in `ServerToken`) — typically a high-trust CDN or download domain — to blend in with legitimate traffic. The audit assessed how effectively this technique prevents fingerprinting and blocking.
+
+## VpnHood Security Model
+
+### End-to-End Traffic Encryption
+
+Every packet that passes through the VPN tunnel is encrypted before leaving the client. VpnHood does not rely on transport-level encryption alone; the tunneling layer adds its own encryption on top, so even an observer who could break the outer TLS layer would not recover plaintext tunnel payloads.
+
+### Cryptographic Access Tokens
+
+Access tokens are not simple passwords. The `Token` structure includes a cryptographic secret shared between client and server. Session establishment uses this secret to authenticate the client without transmitting it in the clear. The server-side endpoints embedded in the token are additionally encrypted with a separate server secret using AES-CBC, so distributing an access key does not expose server infrastructure.
+
+### Privacy by Design — Log Anonymization
+
+VpnHood includes a built-in **LogAnonymizer** (`LogServiceOptions` in `ClientOptions`) that masks sensitive values such as IP addresses and session identifiers before they are written to log files. This means that even if log files are inspected (e.g., by a device seizure), they do not reveal the identities or destinations of VPN users.
+
+### No Admin or Root Privileges Required
+
+The VpnHood server runs entirely in user space. Zero network configuration changes are required at the OS level, and no elevated privileges are needed on either the server or — on most platforms — the client. This significantly reduces the server's attack surface, as a compromised VpnHood process cannot escalate to system-level access.
+
+### NetScan Protection
+
+The server includes a built-in `NetScanDetector` that rate-limits connection attempts from a single IPv4 /24 network block. This prevents a client from using the VPN server to perform fast network scanning across a large IP space, reducing the risk of the server being used as a scanning proxy.
+
+## Open Source Transparency
+
+VpnHood is fully open source under the **GNU Lesser General Public License (LGPL)**. The complete source code — including the tunneling protocol implementation, access token format, encryption routines, and server logic — is available on GitHub for independent review:
+
+[github.com/vpnhood/VpnHood](https://github.com/vpnhood/VpnHood)
+
+Open source transparency means the security guarantees described in this document are not claims that must be taken on faith. Anyone can read the code, reproduce the audit findings, or conduct their own review.
+
+## Privacy Policy
+
+VpnHood's privacy policy is published at [vpnhood.com/privacy-policy](https://www.vpnhood.com/privacy-policy). It describes what data the application collects (if any), how it is handled, and what rights users have over their information.
+
+## Related Resources
+
+- [How It Works](/how-it-works) — architecture details for the tunneling protocol and session model
+- [Full Audit Report](https://www.opentech.fund/security-safety-audits/vpnhood-security-audit-results/) — Open Tech Fund
+- [GitHub Source](https://github.com/vpnhood/VpnHood) — review the implementation directly

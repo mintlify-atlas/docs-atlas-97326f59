@@ -1,0 +1,155 @@
+---
+title: "Frequently Asked Questions"
+description: "Common questions about VpnHood"
+---
+
+<AccordionGroup>
+
+  <Accordion title="Can a network provider block VpnHood?">
+    VpnHood is specifically designed to resist detection and blocking by network providers using deep packet inspection (DPI).
+
+    In its default mode, VpnHood traffic is indistinguishable from normal TLS/HTTPS traffic at the transport layer. In **Cloaked mode** (also called Cloak or Cloaked protocol), VpnHood goes further: it disguises connection initiation as a standard HTTPS handshake to a well-known, high-trust domain (such as a CDN or software download domain). This makes it very difficult for DPI systems to identify and block VpnHood without also blocking large amounts of legitimate traffic.
+
+    The access token embeds a `HostName` field — the cloaked hostname the client uses during TLS negotiation — along with a `CertificateHash` for pinning, so clients verify the server even when the visible hostname belongs to a third-party domain.
+
+    Cloaked mode can be enabled manually or set automatically by the server. The client also supports combining protocols (TCP, UDP, Cloaked) adaptively based on network conditions.
+  </Accordion>
+
+  <Accordion title="What platforms does VpnHood support?">
+    **Client platforms:**
+    - Windows 10/11 (x64)
+    - Linux
+    - Android (Phone and TV)
+    - iOS *(client under active development)*
+
+    **Server platforms:**
+    - Windows 10, 11, and Windows Server
+    - Linux
+
+    VpnHood is written entirely in C# on .NET and supports MAUI for cross-platform app development. NuGet packages for the core engine allow embedding VpnHood into other .NET applications.
+  </Accordion>
+
+  <Accordion title="Do I need root or admin privileges to run the server?">
+    No. The VpnHood server requires **no elevated privileges** and **no network configuration changes** on the host operating system. It runs entirely in user space.
+
+    This is by design: the server listens on a standard TCP/UDP port (configurable, defaulting to 443) and handles all tunneling logic in application code. Because it does not install kernel modules, modify routing tables, or require firewall rule changes at the OS level, the attack surface of a compromised process is significantly reduced — it cannot escalate to system-wide access.
+
+    The client similarly avoids requiring admin rights on most platforms for establishing the VPN connection.
+  </Accordion>
+
+  <Accordion title="What's the difference between FileAccessManager and HttpAccessManager?">
+    VpnHood supports two built-in access manager implementations, depending on how you want to manage users and tokens:
+
+    **FileAccessManager** is the standalone, self-contained option. It stores access tokens, sessions, and SSL certificates directly on the local filesystem. Session data is persisted in a `sessions/` folder and tokens in storage files. This is suitable for running a personal or small-scale VPN server without any external dependencies. It also auto-generates a self-signed TLS certificate on first run if no certificate is provided.
+
+    **HttpAccessManager** delegates all access control decisions to an external REST API. The server forwards session requests to a configured `BaseUrl` (under the `/api/agent/` path) and enforces whatever the API responds with. This allows integration with custom billing systems, user databases, or multi-server management panels. It also supports `Authorization` headers for securing the API endpoint. The server enters maintenance mode automatically when the REST API is unavailable (`503 Service Unavailable` or `403 Forbidden`).
+
+    For most self-hosted deployments, `FileAccessManager` is the simpler choice. `HttpAccessManager` is intended for operators building a commercial VPN service or a multi-server infrastructure.
+  </Accordion>
+
+  <Accordion title="How do access tokens work?">
+    An access token is a `vh://` URI containing a base64-encoded JSON payload. For example:
+
+    ```
+    vh://eyJ2Ijo0LCJuYW1lIjoiVnBuSG9vZCBTYW1wbGUiLCAi...
+    ```
+
+    Decoding the base64 reveals a JSON object (Token version 4) with these key fields:
+
+    | Field | Description |
+    |-------|-------------|
+    | `tid` | Unique token ID |
+    | `sec` | Shared secret for session authentication |
+    | `iat` | Issuance timestamp |
+    | `ser` | Encrypted server token (endpoints, hostname, certificate hash) |
+    | `tags` | Optional tags for categorization |
+
+    The `ser` (server token) portion is encrypted with AES-CBC using a server-side secret, so distributing an access key does not expose the server's real IP addresses to anyone who doesn't also have the server secret.
+
+    **Keeping endpoints up to date:** The server token includes a `urls` array (`ServerTokenUrls`). When a client connects and the server has updated its endpoint list, the client receives the new encrypted server token and caches it locally. On subsequent connections, the client can also fetch the latest server token directly from those URLs, allowing server operators to migrate IP addresses without re-issuing access keys to all users.
+  </Accordion>
+
+  <Accordion title="What protocols does VpnHood use?">
+    VpnHood supports several channel protocols that can be selected per connection:
+
+    | Protocol | Description |
+    |----------|-------------|
+    | **TCP** | Reliable stream-based tunneling. Most compatible; works through strict firewalls. |
+    | **UDP** | Lower latency datagram-based tunneling. Better for real-time traffic. |
+    | **QUIC** | HTTP/3-based multiplexed transport. Combines low latency with reliability. |
+    | **Cloaked** | Disguises traffic as standard HTTPS. Designed to bypass DPI-based blocking. |
+    | **Combination** | Adaptive mode that mixes protocols based on network conditions. |
+
+    The default channel protocol is `Tcp`. UDP can be disabled via `DropUdp` and QUIC via `DropQuic` in `ClientOptions` for networks or configurations where those transports are unavailable or unstable.
+
+    Multiple packet channels can run simultaneously (up to `MaxPacketChannelCount`, default 4) to improve throughput.
+  </Accordion>
+
+  <Accordion title="Is VpnHood free to use?">
+    Yes. VpnHood is open source and released under the **GNU Lesser General Public License (LGPL)**. The full source code is freely available on GitHub:
+
+    [github.com/vpnhood/VpnHood](https://github.com/vpnhood/VpnHood)
+
+    There is no cost to download, run, or self-host VpnHood. Optional premium features (such as access to the managed VpnHood Connect service or additional server locations) may involve a subscription, but the core VPN engine itself is free and open source.
+  </Accordion>
+
+  <Accordion title="Can I use VpnHood in a commercial application?">
+    Yes. The LGPL license permits using VpnHood as a library (via its NuGet packages) in proprietary and commercial applications, provided you comply with the LGPL's requirements — primarily that modifications to the VpnHood library itself are shared under the same license, while your application code remains under your own license.
+
+    VpnHood is distributed as modular NuGet packages, making it straightforward to integrate the VPN engine into a MAUI, WPF, or other .NET application. The codebase also provides extension points for ads (AdMob, InMobi, Chartboost), billing, and custom access management via REST API.
+
+    For specific licensing questions, consult the `LICENSE` file in the repository or seek legal advice.
+  </Accordion>
+
+  <Accordion title="How does split tunneling work?">
+    VpnHood supports split tunneling at several granularities, allowing you to route only specific traffic through the VPN:
+
+    **By IP range:** The `IncludeIpRangesByApp` and `BlockIpRangesByApp` options in `ClientOptions` define which destination IP ranges are tunneled per application. `IncludeIpRangesByDevice` applies device-wide. By default, all IP ranges are included.
+
+    **By application:** On Android and Windows, specific apps can be included or excluded from the tunnel via `IncludeApps` and `ExcludeApps`. This lets you tunnel only a specific browser or app while leaving other system traffic on the direct connection.
+
+    **By country:** The client can automatically compute the IP ranges belonging to a country (or a set of countries) and exclude or include them. The "Split Countries by Exclusion List" feature (added in v7.6.787) allows inverting the selection — routing everything through the VPN *except* traffic destined for selected countries.
+
+    **By domain:** `DomainFilterPolicy` in `ClientOptions` allows domain-based routing rules, directing DNS queries and subsequent traffic for specific domains either through or around the tunnel.
+
+    These options can be combined. For example, you can tunnel all traffic except traffic to your local country, while also always excluding a specific app from the tunnel.
+  </Accordion>
+
+  <Accordion title="What is the NetScan Protector?">
+    The **NetScan Protector** is a server-side abuse-prevention mechanism that limits how many distinct IP endpoints a single client can reach within a short time window.
+
+    Internally, the `NetScanDetector` tracks connection attempts grouped by IPv4 /24 network block. If a client tunnels connections to more unique IP addresses within the same /24 network than the configured `itemLimit` within the `itemTimeout` window, the server rejects further connections from that client to that network block.
+
+    This prevents a malicious or compromised client from using the VPN server as a high-speed network scanner — for example, to probe a corporate network or scan IP ranges for open services. IPv6 traffic is not subject to NetScan limiting.
+
+    The feature is enabled on the server and operates transparently; legitimate users are not affected under normal browsing or application traffic patterns.
+  </Accordion>
+
+  <Accordion title="How do I update server endpoints in access tokens without re-issuing tokens?">
+    VpnHood's `ServerToken` includes a `urls` array (also called `ServerTokenUrls`). These are one or more URLs from which the client can fetch an updated, encrypted server token.
+
+    When a server operator changes the server's IP address or port, they publish a new encrypted server token at those URLs. The next time a client connects (or periodically in the background), it fetches the latest token from the URL list, decrypts it using the shared secret embedded in the access key, and updates its cached endpoint list.
+
+    This means access keys **do not need to be re-distributed** when server endpoints change. Users keep the same `vh://` access key and the client automatically discovers the new server location.
+
+    The token URL list can include multiple sources (e.g., GitHub, GitLab, Bitbucket raw file URLs) for redundancy, so the client can still fetch updates even if one URL is blocked.
+  </Accordion>
+
+  <Accordion title="Does VpnHood support IPv6?">
+    Yes. VpnHood supports both **IPv4 and IPv6** on client and server.
+
+    The client's virtual network adapter is assigned addresses in both `VirtualIpNetworkV4` and `VirtualIpNetworkV6` ranges. DNS resolution, traffic routing, and protocol selection all work over IPv6. The `TcpProxyCatcherAddressIpV6` (default `2000::`) is used internally for TCP proxy interception on IPv6.
+
+    IPv6 tunnel endpoints are supported in access tokens (the `HostEndPoints` array in `ServerToken` accepts `[IPv6]:port` notation). Clients on IPv6-only networks can still reach IPv4 destinations through the server's NAT, and vice versa.
+
+    As of v6.0.696, the Windows client gained the ability to use IPv6 even when the client device does not have a native IPv6 address.
+  </Accordion>
+
+</AccordionGroup>
+
+---
+
+## Still have questions?
+
+- **Bug reports and feature requests:** [GitHub Issues](https://github.com/vpnhood/VpnHood/issues)
+- **Community Q&A and discussions:** [GitHub Discussions](https://github.com/vpnhood/VpnHood/discussions)

@@ -1,0 +1,161 @@
+---
+title: "Billing API"
+description: "Subscription and billing management via the /api/billing endpoints"
+---
+
+The `/api/billing` endpoints provide access to subscription plans and in-app purchase flows. These endpoints are only active when the app is built with an `IAppBillingProvider` configured.
+
+<Note>
+Check `AppFeatures.IsBillingSupported` before rendering billing UI. If `false`, all `/api/billing` calls will return `404 Not Found`.
+</Note>
+
+---
+
+## GET /api/billing/purchase-options
+
+Retrieve the full purchase options object, including available plans, store availability, and whether code-based premium activation is supported. This is the recommended first call when showing a paywall.
+
+**Response:** `AppPurchaseOptions`
+
+```bash
+curl -X GET "http://localhost:9090/api/billing/purchase-options"
+```
+
+Example response:
+
+```json
+{
+  "StoreName": "Google Play",
+  "IsStoreAvailable": true,
+  "StoreError": null,
+  "SubscriptionPlans": [
+    {
+      "PlanToken": "premium_monthly",
+      "Period": "P1M",
+      "BasePrice": 9.99,
+      "CurrentPrice": 4.99,
+      "CurrencySymbol": "$",
+      "CurrencyCode": "USD"
+    }
+  ],
+  "PurchaseUrl": null,
+  "CanGoPremiumByCode": true
+}
+```
+
+---
+
+## GET /api/billing/subscription-plans
+
+Get the list of available subscription plans from the configured billing provider. Use `GET /api/billing/purchase-options` to also check store availability before calling this.
+
+**Response:** `SubscriptionPlan[]`
+
+```bash
+curl -X GET "http://localhost:9090/api/billing/subscription-plans"
+```
+
+Example response:
+
+```json
+[
+  {
+    "PlanToken": "premium_monthly",
+    "Period": "P1M",
+    "BasePrice": 9.99,
+    "CurrentPrice": 9.99,
+    "CurrencySymbol": "$",
+    "CurrencyCode": "USD"
+  },
+  {
+    "PlanToken": "premium_annual",
+    "Period": "P1Y",
+    "BasePrice": 99.99,
+    "CurrentPrice": 59.99,
+    "CurrencySymbol": "$",
+    "CurrencyCode": "USD"
+  }
+]
+```
+
+---
+
+## POST /api/billing/purchase
+
+Initiate an in-app purchase flow. The `PurchaseToken` is a platform-specific token obtained from the store SDK before calling this endpoint (e.g., a Google Play purchase token).
+
+**Request body:** `PurchaseParams`
+
+<ParamField body="PurchaseToken" type="string" required>
+  The purchase token from the platform store (Google Play, App Store, etc.). This is the token returned to your native billing flow after the user confirms the purchase.
+</ParamField>
+
+**Response:** `string` — the provider order ID assigned by the billing provider
+
+```bash
+curl -X POST "http://localhost:9090/api/billing/purchase" \
+  -H "Content-Type: application/json" \
+  -d '{"PurchaseToken": "platform-purchase-token-here"}'
+```
+
+<Warning>
+The purchase flow involves a native platform dialog. Calling this endpoint launches the store's purchase UI on the device. The `PurchaseToken` must be valid and match a plan from `GetSubscriptionPlans`. Call `POST /api/account/refresh` after a successful purchase to update the account state.
+</Warning>
+
+---
+
+## Response Objects
+
+### SubscriptionPlan Object
+
+<ResponseField name="PlanToken" type="string">
+  Opaque identifier for the plan, used as `PurchaseToken` when initiating a purchase. This is the SKU or product ID as registered with the billing provider.
+</ResponseField>
+
+<ResponseField name="Period" type="string">
+  ISO 8601 duration string indicating the billing cycle (e.g., `"P1M"` for one month, `"P1Y"` for one year).
+</ResponseField>
+
+<ResponseField name="BasePrice" type="number">
+  Regular (undiscounted) price of the plan.
+</ResponseField>
+
+<ResponseField name="CurrentPrice" type="number">
+  Current price, which may reflect a promotional discount. Display this to the user.
+</ResponseField>
+
+<ResponseField name="CurrencySymbol" type="string">
+  Currency symbol for display (e.g., `"$"`, `"€"`, `"£"`).
+</ResponseField>
+
+<ResponseField name="CurrencyCode" type="string">
+  ISO 4217 currency code (e.g., `"USD"`, `"EUR"`, `"GBP"`).
+</ResponseField>
+
+---
+
+### AppPurchaseOptions Object
+
+<ResponseField name="StoreName" type="string | null">
+  Name of the configured billing provider (e.g., `"Google Play"`, `"App Store"`). `null` if billing is not configured.
+</ResponseField>
+
+<ResponseField name="IsStoreAvailable" type="boolean">
+  Whether the store is currently reachable and plans could be loaded.
+</ResponseField>
+
+<ResponseField name="StoreError" type="ApiError | null">
+  Details of any error encountered when contacting the store. Check this before showing a paywall if `IsStoreAvailable` is `false`.
+</ResponseField>
+
+<ResponseField name="SubscriptionPlans" type="SubscriptionPlan[]">
+  Available subscription plans. Empty if the store is unavailable.
+</ResponseField>
+
+<ResponseField name="PurchaseUrl" type="string (URI) | null">
+  An alternative web URL to purchase a subscription, if the native store is unavailable or not supported on this platform.
+</ResponseField>
+
+<ResponseField name="CanGoPremiumByCode" type="boolean">
+  Whether the user can activate premium by entering an access code, as an alternative to purchasing.
+</ResponseField>

@@ -1,0 +1,133 @@
+---
+title: "How It Works"
+description: "VpnHood's architecture and deep packet inspection bypass techniques"
+---
+
+VpnHood is a full-stack VPN engine consisting of a client library, a server library, and a set of platform-specific adapters. This page explains how these components fit together, how traffic is captured and forwarded, and how VpnHood avoids detection by deep packet inspection (DPI) systems.
+
+## Client-server architecture
+
+At a high level, VpnHood is a packet tunneling system:
+
+1. The **client** captures all IP packets from the device OS using a platform adapter (TUN interface or kernel driver).
+2. The captured packets are forwarded through an encrypted channel to the **server**.
+3. The server emits those packets into the internet on behalf of the client, using NAT to map virtual IP addresses to real source IPs.
+4. Response packets travel back through the same encrypted channel to the client, which injects them back into the OS network stack.
+
+The server is instantiated via `VpnHoodServer`, which owns a `SessionManager` and delegates access control to an `IAccessManager`. The client is `VpnHoodClient`, which owns a single `ClientSession` per active connection.
+
+## Packet capture and the VPN adapter
+
+Packet capture is handled by the `IVpnAdapter` interface. Each platform implements this differently:
+
+| Platform | Adapter | Mechanism |
+|----------|---------|-----------|
+| Windows | `WinDivertVpnAdapter` | WinDivert kernel driver intercepts packets at the network layer |
+| Linux (client) | `LinuxTunVpnAdapter` | TUN virtual interface captures routed traffic |
+| Linux (server) | `LinuxTunVpnAdapter` | TUN interface with NAT for egress |
+| Android | `AndroidVpnAdapter` | Android `VpnService` API provides a TUN file descriptor |
+
+On the server side, the VPN adapter is used for NAT — not for capturing user traffic. The server receives encapsulated client packets, decapsulates them, and re-emits them via a TUN interface. The server uses a virtual IPv4 network (`10.240.0.1/12`) and a virtual IPv6 network (`fd12:2020::1/48`) to assign temporary addresses to client sessions.
+
+## DPI bypass: traffic masquerading as HTTPS
+
+VpnHood's primary evasion technique is making tunnel traffic indistinguishable from normal HTTPS. The connection to the server is initiated as a standard TLS handshake on **port 443**, using the server's real TLS certificate. A DPI system observing the connection sees a valid TLS ClientHello directed at a legitimate hostname — it cannot distinguish VpnHood traffic from an HTTPS request to, say, `download.microsoft.com`.
+
+The access token embeds a `HostName` (the server's SNI hostname) and a `CertificateHash` for certificate pinning. The client presents this hostname during the TLS handshake, so the SNI value on the wire is a known-good hostname, not a VPN-specific domain.
+
+The server implements an `HttpPassCheck` mechanism: any connection that does not carry the correct VpnHood session header is handled as an ordinary HTTP/TLS connection and passes through cleanly, so the endpoint also functions as a valid HTTPS server from the outside.
+
+## Access tokens and the `vh://` URI
+
+Access tokens are the single artifact clients need to connect to a server. A token is a JSON object serialized and Base64-encoded behind the `vh://` URI scheme:
+
+```
+vh://<base64-encoded JSON>
+```
+
+The JSON contains:
+
+| Field | JSON key | Description |
+|-------|----------|-------------|
+| `Version` | `v` | Token format version (current: `4`) |
+| `Name` | `name` | Human-readable token name |
+| `TokenId` | `tid` | Unique token identifier (UUID) |
+| `SupportId` | `sid` | Support reference ID |
+| `IssuedAt` | `iat` | Token creation timestamp |
+| `Secret` | `sec` | Shared secret for session authentication |
+| `ServerToken` | `ser` | Encrypted server connection information |
+
+The embedded `ServerToken` is AES-CBC encrypted using the token's shared secret. It contains:
+
+- `HostEndPoints` (`ep`) — list of server IP endpoints (IPv4 and IPv6)
+- `HostName` (`hname`) — SNI hostname used for TLS
+- `HostPort` (`hport`) — server port (0 means use the endpoint's port)
+- `CertificateHash` (`ch`) — SHA-256 hash of the server certificate for pinning
+- `Urls` (`urls`) — optional URLs to fetch a dynamically-updated token (for server farm setups)
+- `ServerLocations` (`loc2`) — geographic location labels for the server
+
+To create a token in code:
+
+```csharp
+var accessKey = token.ToAccessKey(); // returns "vh://..."
+```
+
+To parse a token from an access key:
+
+```csharp
+var token = Token.FromAccessKey("vh://...");
+```
+
+## Channel protocols
+
+Once the TLS connection is established, VpnHood multiplexes IP packets over one or more **channels**. The `ChannelProtocol` enum controls which transport is used:
+
+| Protocol | Enum value | Description |
+|----------|------------|-------------|
+| TCP | `ChannelProtocol.Tcp` | Stream channels over TLS. Reliable, works everywhere. Default. |
+| UDP | `ChannelProtocol.Udp` | Datagram channels for lower latency. Requires UDP to reach the server. |
+| QUIC | `ChannelProtocol.Quic` | QUIC-based channels. Multiplexed, low latency, resistant to head-of-line blocking. |
+
+The client opens multiple packet channels in parallel (up to `MaxPacketChannelCount`, default 4) to maximize throughput. Each channel has a configurable minimum lifespan (`MinPacketChannelTimespan`, default 5 minutes) and maximum lifespan (`MaxPacketChannelTimespan`, default 10 minutes), after which the channel is rotated.
+
+UDP traffic that cannot be upgraded to a direct UDP channel is proxied over the TCP tunnel. The client exposes `DropUdp` and `DropQuic` flags to suppress specific traffic types when needed.
+
+## NAT and packet routing
+
+The server assigns each client session a **virtual IP address** from the configured virtual networks:
+
+- IPv4: `10.240.0.1/12` (supports up to ~1 million concurrent addresses)
+- IPv6: `fd12:2020::1/48`
+
+When the server receives an encapsulated packet from the client, it rewrites the source IP to the virtual address and emits it through the TUN adapter. The kernel's NAT table maps virtual-to-real IPs for response packets. This design means the server itself does not need special routing rules — standard Linux or Windows NAT handles the forwarding transparently.
+
+The client-side `NetFilter` determines which traffic enters the tunnel:
+
+- `IncludeIpRangesByApp` — per-application IP filter for split tunneling
+- `IncludeIpRangesByDevice` — device-wide IP filter
+- `BlockIpRangesByApp` — ranges explicitly excluded per application
+- Domain-based filtering via `DomainFilteringService`
+
+## NetScan protector
+
+The server includes a built-in **NetScan protector** that limits how many distinct destination IPs a single client session can contact within a time window. This prevents a compromised or abusive client from using the VPN as a port-scanning tool. The protector is managed server-side and requires no client-side configuration.
+
+## Session lifecycle
+
+1. **Session creation**: the client sends a `SessionRequestEx` to the server. The `IAccessManager` validates the token and returns a `SessionResponseEx` containing the assigned session ID and virtual IP.
+2. **Traffic phase**: the client opens packet channels and streams IP packets. The server reports usage back to the access manager via `Session_AddUsage` at regular intervals.
+3. **Session close**: either side can initiate closure. The server calls `Session_Close` on the access manager to finalize usage accounting.
+4. **Hot restart**: the server can be restarted without dropping sessions. On restart, `Session_GetAll` is called to recover existing session state from the access manager.
+
+<Note>
+  VpnHood underwent a comprehensive security audit by the **Open Tech Fund**, which reviewed the protocol implementation, session management, and cryptographic design. The full audit report is publicly available at the [Open Tech Fund website](https://www.opentech.fund/security-safety-audits/vpnhood-security-audit-results/).
+</Note>
+
+<CardGroup cols={2}>
+  <Card title="Channel protocols" icon="network-wired" href="/client/protocols">
+    Compare TCP, UDP, and QUIC channel protocols and when to use each
+  </Card>
+  <Card title="Server overview" icon="server" href="/server/overview">
+    Server configuration, access managers, and deployment options
+  </Card>
+</CardGroup>

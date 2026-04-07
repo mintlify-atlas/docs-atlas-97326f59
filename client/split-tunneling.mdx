@@ -1,0 +1,292 @@
+---
+title: "Split Tunneling"
+description: "Route only specific traffic through the VPN tunnel using IP ranges, app filters, and domain rules"
+---
+
+Split tunneling lets you decide which traffic travels through the VPN and which goes directly to the internet (or is blocked entirely). VpnHood supports three complementary filtering dimensions that can be combined in any way.
+
+## How It Works
+
+When the VPN adapter is active, all packets captured by the adapter pass through the VpnHood filtering stack before being forwarded to the server or dropped. The filtering layers are applied in this order:
+
+1. **Device-level IP filter** — decides which IP ranges the VPN adapter even captures
+2. **App-level IP filter** — decides which captured packets are forwarded vs. dropped by the proxy
+3. **App exclusion / inclusion** — decides which applications' sockets are bound to the VPN
+4. **Domain filter** — intercepts DNS responses to redirect or block individual domain names
+
+<Tabs>
+  <Tab title="IP-Based">
+    ## IP-Based Split Tunneling
+
+    VpnHood provides two separate IP filter scopes: *device-level* (controlled via the VPN adapter routes) and *app-level* (controlled inside the tunneling proxy).
+
+    ### Device-Level (`IncludeIpRangesByDevice`)
+
+    `IncludeIpRangesByDevice` determines which IP networks are added as routes on the VPN adapter. Only traffic whose destination falls within these ranges is captured by the adapter at all — everything else goes straight to the physical NIC without VpnHood touching it.
+
+    ```csharp
+    using VpnHood.Core.Client.Abstractions;
+    using VpnHood.Core.Toolkit.Net;
+
+    // Route only traffic to a specific corporate IP block through VPN;
+    // all other traffic (including internet) bypasses the adapter entirely.
+    var options = new ClientOptions {
+        AccessKey = "vh://...",
+        ClientId  = clientId,
+        AppName   = "CorpVpn",
+        IncludeIpRangesByDevice = [
+            IpRange.Parse("10.0.0.0-10.255.255.255"),
+            IpRange.Parse("172.16.0.0-172.31.255.255")
+        ]
+    };
+    ```
+
+    <Note>
+      `IncludeIpRangesByDevice` defaults to all IP space (`IpNetwork.All`). Narrowing it is useful when you want a lean adapter route table and can live without protecting traffic to unlisted destinations.
+    </Note>
+
+    ### App-Level Include (`IncludeIpRangesByApp`)
+
+    `IncludeIpRangesByApp` filters at the proxy layer. Packets captured by the adapter are only forwarded to the VpnHood server if their destination matches this list. Packets that do not match are passed through to the local network directly (not dropped).
+
+    ```csharp
+    // Only tunnel traffic to non-RFC-1918 public addresses.
+    // Local network traffic is passed through without tunnelling.
+    var options = new ClientOptions {
+        AccessKey = "vh://...",
+        ClientId  = clientId,
+        AppName   = "MyApp",
+        IncludeIpRangesByApp = [
+            IpRange.Parse("1.0.0.0-9.255.255.255"),
+            IpRange.Parse("11.0.0.0-172.15.255.255"),
+            IpRange.Parse("172.32.0.0-192.167.255.255"),
+            IpRange.Parse("192.169.0.0-255.255.255.255")
+        ]
+    };
+    ```
+
+    ### App-Level Block (`BlockIpRangesByApp`)
+
+    `BlockIpRangesByApp` causes the proxy to drop packets whose destination matches the list. This is useful for blocking known ad networks or malicious IP ranges while leaving all other traffic untouched.
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey = "vh://...",
+        ClientId  = clientId,
+        AppName   = "MyApp",
+        // Drop all traffic to a known ad-network range
+        BlockIpRangesByApp = [
+            IpRange.Parse("203.0.113.0-203.0.113.255")
+        ]
+    };
+    ```
+
+    <Warning>
+      `BlockIpRangesByApp` takes precedence over `IncludeIpRangesByApp`. An IP range listed in both will be blocked.
+    </Warning>
+
+    ### AppLib: IP Split via Settings
+
+    When using `VpnHoodApp`, IP ranges are stored in text files managed by `SplitByIpSettings`. Each file holds one CIDR or range per line. The settings are read from the app's storage folder:
+
+    | File | Scope | Effect |
+    |---|---|---|
+    | `app_includes.txt` | App proxy | Forward these ranges through the tunnel |
+    | `app_excludes.txt` | App proxy | Pass through without tunnelling |
+    | `app_blocks.txt` | App proxy | Drop packets to these ranges |
+    | `device_includes.txt` | VPN adapter | Add these as adapter routes |
+    | `device_excludes.txt` | VPN adapter | Remove these from adapter routes |
+
+    Enable IP split tunneling in user settings:
+
+    ```csharp
+    app.UserSettings.UseSplitByIpViaApp    = true;
+    app.UserSettings.UseSplitByIpViaDevice = true;
+    app.Settings.Save();
+    ```
+  </Tab>
+  <Tab title="App-Based">
+    ## App-Based Split Tunneling
+
+    App-based split tunneling lets you select which applications use the VPN tunnel. This is implemented at the socket level — excluded apps' sockets are not bound to the VPN interface.
+
+    <Note>
+      App-based split tunneling requires OS support. Check `IDevice.IsExcludeAppsSupported` and `IDevice.IsIncludeAppsSupported` before presenting these options in your UI.
+    </Note>
+
+    ### Exclude specific apps (`ExcludeApps`)
+
+    All apps use the VPN except those listed in `ExcludeApps`. This is the most common mode — you tunnel everything and carve out exceptions.
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey  = "vh://...",
+        ClientId   = clientId,
+        AppName    = "MyApp",
+        // These apps bypass the VPN entirely
+        ExcludeApps = [
+            "com.netflix.mediaclient",   // Android package name
+            "spotify"                    // Windows/Linux executable name
+        ]
+    };
+    ```
+
+    ### Include only specific apps (`IncludeApps`)
+
+    Only the listed apps use the VPN; all others bypass it. Use this when you want a targeted corporate tunnel that does not affect the user's personal browsing.
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey    = "vh://...",
+        ClientId     = clientId,
+        AppName      = "CorpApp",
+        // Only these apps go through the VPN
+        IncludeApps  = [
+            "com.example.corp.erp",
+            "com.example.corp.mail"
+        ]
+    };
+    ```
+
+    <Warning>
+      Do not set both `ExcludeApps` and `IncludeApps` at the same time. Only one list should be non-null.
+    </Warning>
+
+    ### AppLib: App Split via UserSettings
+
+    When using `VpnHoodApp`, the split mode and app list are stored in `UserSettings`:
+
+    ```csharp
+    using VpnHood.AppLib.Settings;
+
+    // Exclude mode: tunnel everything except the listed apps
+    app.UserSettings.SplitByAppMode = SplitByMode.Exclude;
+    app.UserSettings.SplitByApps   = ["com.netflix.mediaclient", "spotify"];
+
+    // Include mode: only tunnel the listed apps
+    app.UserSettings.SplitByAppMode = SplitByMode.Include;
+    app.UserSettings.SplitByApps   = ["com.example.corp.erp"];
+
+    // Disable app split tunneling (tunnel all apps)
+    app.UserSettings.SplitByAppMode = SplitByMode.All;
+
+    app.Settings.Save();
+    ```
+
+    The `SplitByMode` enum has three values:
+
+    | Value | Behaviour |
+    |---|---|
+    | `All` | All apps use the VPN (no app filtering) |
+    | `Exclude` | All apps except those in `SplitByApps` use the VPN |
+    | `Include` | Only apps in `SplitByApps` use the VPN |
+  </Tab>
+  <Tab title="Domain-Based">
+    ## Domain-Based Split Tunneling
+
+    Domain-based filtering intercepts DNS responses and redirects or blocks individual hostnames. Because filtering happens at the DNS level, it applies regardless of which IP address a domain resolves to.
+
+    ### ClientOptions: DomainFilterPolicy
+
+    `DomainFilterPolicy` has three lists:
+
+    ```csharp
+    var options = new ClientOptions {
+        AccessKey = "vh://...",
+        ClientId  = clientId,
+        AppName   = "MyApp",
+        DomainFilterPolicy = new DomainFilterPolicy {
+            // These domains are routed through the VPN tunnel
+            Includes = ["restricted-site.example", "*.news.example"],
+
+            // These domains bypass the VPN and go direct
+            Excludes = ["internal.corp.example", "*.local"],
+
+            // These domains are blocked entirely (DNS NXDOMAIN)
+            Blocks   = ["malware-tracker.example", "*.ads.example"]
+        }
+    };
+    ```
+
+    Domain patterns support a leading `*.` wildcard to match all subdomains. Plain entries match only the exact hostname.
+
+    | List | Effect |
+    |---|---|
+    | `Includes` | Force traffic for these domains through the tunnel |
+    | `Excludes` | Allow traffic for these domains to bypass the tunnel |
+    | `Blocks` | Return NXDOMAIN for these domains (connection refused) |
+
+    ### AppLib: SplitByDomainSettings
+
+    When using `VpnHoodApp`, domain lists are stored in text files managed by `SplitByDomainSettings`. Each file holds one domain pattern per line:
+
+    | File | Effect |
+    |---|---|
+    | `includes.txt` | Domains routed through VPN |
+    | `excludes.txt` | Domains that bypass VPN |
+    | `blocks.txt` | Domains that are blocked |
+
+    ```csharp
+    // Access the domain settings service through VpnHoodApp
+    var domainSettings = app.Services.SplitByDomainSettings;
+
+    domainSettings.Includes = "restricted-site.example\n*.news.example";
+    domainSettings.Excludes = "internal.corp.example\n*.local";
+    domainSettings.Blocks   = "malware-tracker.example";
+    ```
+  </Tab>
+</Tabs>
+
+## Country-Level Split Tunneling (AppLib)
+
+`VpnHoodApp` includes a built-in IP geolocation service that maps IP addresses to countries. This enables country-level split tunneling without you having to maintain your own IP-to-country database.
+
+Country filtering is controlled by `UserSettings.SplitByCountryMode` and `UserSettings.SplitByCountries`:
+
+```csharp
+using VpnHood.AppLib.Settings;
+
+// Tunnel all countries (default)
+app.UserSettings.SplitByCountryMode = SplitByCountryMode.IncludeAll;
+
+// Exclude the device's home country from the tunnel
+// (local traffic goes direct; foreign traffic is tunnelled)
+app.UserSettings.SplitByCountryMode = SplitByCountryMode.ExcludeMyCountry;
+
+// Exclude a specific list of countries from the tunnel
+app.UserSettings.SplitByCountryMode = SplitByCountryMode.ExcludeList;
+app.UserSettings.SplitByCountries   = ["US", "DE", "FR"];
+
+// Only tunnel traffic to the listed countries
+app.UserSettings.SplitByCountryMode = SplitByCountryMode.IncludeList;
+app.UserSettings.SplitByCountries   = ["CN", "RU", "IR"];
+
+app.Settings.Save();
+```
+
+| Mode | Behaviour |
+|---|---|
+| `IncludeAll` | All countries routed through VPN |
+| `ExcludeMyCountry` | Home country traffic goes direct |
+| `ExcludeList` | Named countries bypass VPN |
+| `IncludeList` | Only named countries use VPN |
+
+<Note>
+  Country detection relies on the IP location services configured in `AppOptions` (`UseInternalLocationService`, `UseExternalLocationService`). If location detection fails, the client falls back to tunneling all traffic.
+</Note>
+
+## Combining Filters
+
+All split tunneling dimensions work together. A typical consumer app might combine:
+
+- `SplitByCountryMode.ExcludeMyCountry` — so domestic streaming services work without VPN
+- `SplitByAppMode.Exclude` with a list of banking apps — so financial apps always use the local network
+- `DomainFilterPolicy.Blocks` with known ad domains — to block ads for all apps on the device
+
+The filtering order ensures that the most specific rule wins:
+
+1. If a domain is in `DomainFilterPolicy.Blocks` → dropped regardless of IP rules
+2. If the app is in `ExcludeApps` → bypasses VPN regardless of IP rules
+3. If the destination IP is in `BlockIpRangesByApp` → dropped
+4. If the destination IP is not in `IncludeIpRangesByApp` → passed through
+5. Otherwise → tunnelled through VPN

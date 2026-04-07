@@ -1,0 +1,87 @@
+---
+title: "API Overview"
+description: "VpnHood REST API — control the VPN app and integrate custom UIs"
+---
+
+VpnHood exposes two distinct REST API surfaces. Understanding which one you need depends on what you are building.
+
+## Two API Surfaces
+
+### App REST API
+
+The **App REST API** (`/api/*`) is an HTTP server embedded directly inside the VpnHood client application. It runs on `localhost` and is consumed by the bundled web UI, but you can use it from any client (mobile WebView, desktop app, CLI, test harness) to:
+
+- Connect and disconnect the VPN tunnel
+- Read real-time connection state and session statistics
+- Add, update, and delete VPN server profiles
+- Manage user account and billing subscriptions
+- Configure user preferences and split-tunneling rules
+
+The server binds to `http://localhost:{port}` where the port is set by `AppOptions.WebUiPort` (exposed in the `AppFeatures.WebUiPort` field returned by `GET /api/app/config`).
+
+All requests and responses use `Content-Type: application/json` unless otherwise noted.
+
+<Note>
+The App REST API is only reachable from the local device. It is not exposed to the network and requires no authentication token by default.
+</Note>
+
+### Access Manager REST API
+
+The **Access Manager REST API** is a REST interface **your server must implement**. The VpnHood server calls your endpoints to authorize client sessions, receive bandwidth usage reports, and fetch server configuration.
+
+You build and host this service. The VpnHood server is configured with your base URL via `HttpAccessManagerOptions.BaseUrl` in `appsettings.json`.
+
+<Note>
+This is an inbound API for your server, not a client API. See the [Access Manager API overview](/api/access-manager/overview) for full details.
+</Note>
+
+---
+
+## Base URL
+
+The App REST API is served from:
+
+```
+http://localhost:{WebUiPort}
+```
+
+The active port is returned in the `Features.WebUiPort` field of `AppData` (from `GET /api/app/config`).
+
+```bash
+curl http://localhost:9090/api/app/config
+```
+
+---
+
+## App API Route Groups
+
+<CardGroup cols={2}>
+  <Card title="App" icon="power-off" href="/api/app">
+    Connect, disconnect, read state, manage settings, and run diagnostics via `/api/app`.
+  </Card>
+  <Card title="Client Profiles" icon="server" href="/api/client-profiles">
+    Add, update, and delete VPN server profiles via `/api/client-profiles`.
+  </Card>
+  <Card title="Account" icon="user" href="/api/account">
+    Sign in, sign out, and retrieve account information via `/api/account`.
+  </Card>
+  <Card title="Billing" icon="credit-card" href="/api/billing">
+    List subscription plans and initiate purchases via `/api/billing`.
+  </Card>
+</CardGroup>
+
+---
+
+## Access Manager API Route Groups
+
+<CardGroup cols={2}>
+  <Card title="Access Manager Overview" icon="shield" href="/api/access-manager/overview">
+    Learn how to implement a custom access manager for the VpnHood server.
+  </Card>
+  <Card title="Session Endpoints" icon="link" href="/api/access-manager/sessions">
+    Handle session creation, usage reporting, and closure.
+  </Card>
+  <Card title="Server Endpoints" icon="gear" href="/api/access-manager/server">
+    Respond to server configuration requests and status updates.
+  </Card>
+</CardGroup>

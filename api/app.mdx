@@ -1,0 +1,493 @@
+---
+title: "App API"
+description: "Control VPN connections and app settings via the /api/app endpoints"
+---
+
+The `/api/app` route group is the primary interface for controlling the VPN tunnel, reading application state, and managing user settings.
+
+---
+
+## PATCH /api/app/configure
+
+Configure the application on startup. Typically called once by the UI when it first loads to inject locale strings and available cultures.
+
+**Request body:** `ConfigParams`
+
+<ParamField body="AvailableCultures" type="string[]">
+  List of BCP 47 culture codes the UI supports (e.g., `["en", "fa", "zh"]`). Used to select the best match for the system locale.
+</ParamField>
+
+<ParamField body="Strings" type="object">
+  Localized UI string overrides provided by the web UI layer. Optional.
+</ParamField>
+
+**Response:** `AppData` (see [AppData object](#appdata-object))
+
+```bash
+curl -X PATCH "http://localhost:9090/api/app/configure" \
+  -H "Content-Type: application/json" \
+  -d '{"AvailableCultures": ["en", "fa"]}'
+```
+
+---
+
+## GET /api/app/config
+
+Retrieve the full application configuration and current state in a single call. Useful for initial UI load.
+
+**Response:** `AppData`
+
+```bash
+curl -X GET "http://localhost:9090/api/app/config"
+```
+
+---
+
+## GET /api/app/state
+
+Poll the current application state. Use this endpoint to track connection progress, session statistics, and errors.
+
+**Response:** `AppState` (see [AppState object](#appstate-object))
+
+```bash
+curl -X GET "http://localhost:9090/api/app/state"
+```
+
+---
+
+## POST /api/app/connect
+
+Establish a VPN connection. If no `clientProfileId` is specified, the app selects the last-used or default profile.
+
+<ParamField query="clientProfileId" type="string (UUID)">
+  ID of the client profile to use. Optional — omit to use the current default profile.
+</ParamField>
+
+<ParamField query="serverLocation" type="string">
+  Server location code to connect to (e.g., `"US"`, `"DE"`). Optional.
+</ParamField>
+
+<ParamField query="planId" type="string">
+  Connect plan. One of `Normal`, `PremiumByTrial`, `PremiumByRewardedAd`, `Status`. Defaults to `Normal`.
+</ParamField>
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/app/connect" \
+  -H "Content-Type: application/json"
+```
+
+```bash
+# Connect using a specific profile in a specific location
+curl -X POST "http://localhost:9090/api/app/connect?clientProfileId=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx&serverLocation=US"
+```
+
+---
+
+## POST /api/app/diagnose
+
+Run a connection diagnostics sequence. Uses the same parameters as `connect`. The app records detailed diagnostic information accessible via `GET /api/app/log.txt`.
+
+<ParamField query="clientProfileId" type="string (UUID)">
+  ID of the client profile to diagnose. Optional.
+</ParamField>
+
+<ParamField query="serverLocation" type="string">
+  Server location to target during diagnostics. Optional.
+</ParamField>
+
+<ParamField query="planId" type="string">
+  Connect plan identifier. Defaults to `Normal`.
+</ParamField>
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/app/diagnose"
+```
+
+---
+
+## POST /api/app/disconnect
+
+Disconnect the active VPN session.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/app/disconnect"
+```
+
+---
+
+## POST /api/app/clear-last-error
+
+Clear the last recorded error from `AppState.LastError`. Useful after displaying the error to the user.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/app/clear-last-error"
+```
+
+---
+
+## POST /api/app/extend-by-rewarded-ad
+
+Request a session extension via a rewarded advertisement. Only available when `AppSessionStatus.CanExtendByRewardedAd` is `true`.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/app/extend-by-rewarded-ad"
+```
+
+---
+
+## PUT /api/app/user-settings
+
+Replace the current user settings. All fields are optional — omitted fields retain their current values only if you send the full object. Send the complete `UserSettings` object to avoid unintended resets.
+
+**Request body:** `UserSettings`
+
+<ParamField body="CultureCode" type="string">
+  BCP 47 locale code for the app UI (e.g., `"en"`, `"fa-IR"`).
+</ParamField>
+
+<ParamField body="ClientProfileId" type="string (UUID)">
+  The default client profile to connect with.
+</ParamField>
+
+<ParamField body="SplitByAppMode" type="string">
+  App-level split tunneling mode. One of `All`, `Exclude`, `Include`.
+</ParamField>
+
+<ParamField body="SplitByApps" type="string[]">
+  Package names of apps to include or exclude from the tunnel.
+</ParamField>
+
+<ParamField body="SplitByCountryMode" type="string">
+  Country-based split tunneling mode. One of `IncludeAll`, `ExcludeMyCountry`, `ExcludeList`, `IncludeList`.
+</ParamField>
+
+<ParamField body="SplitByCountries" type="string[]">
+  ISO 3166-1 alpha-2 country codes for split tunneling.
+</ParamField>
+
+<ParamField body="ChannelProtocol" type="string">
+  Preferred tunnel channel protocol. One of `Tcp`, `Udp`.
+</ParamField>
+
+<ParamField body="DropUdp" type="boolean">
+  Drop UDP traffic instead of tunneling it.
+</ParamField>
+
+<ParamField body="DropQuic" type="boolean">
+  Drop QUIC traffic to force TCP fallback.
+</ParamField>
+
+<ParamField body="UseTcpProxy" type="boolean">
+  Enable TCP proxy mode.
+</ParamField>
+
+<ParamField body="IncludeLocalNetwork" type="boolean">
+  Include local network (LAN) traffic in the tunnel.
+</ParamField>
+
+<ParamField body="DnsMode" type="string">
+  DNS resolution mode.
+</ParamField>
+
+<ParamField body="DnsServers" type="string[]">
+  Custom DNS server IP addresses. Empty array uses the server-provided DNS.
+</ParamField>
+
+<ParamField body="AllowAnonymousTracker" type="boolean">
+  Allow anonymous usage analytics.
+</ParamField>
+
+<ParamField body="LogAnonymous" type="boolean">
+  Anonymize sensitive data in logs.
+</ParamField>
+
+<ParamField body="AllowRemoteAccess" type="boolean">
+  Allow remote access to the device through the VPN.
+</ParamField>
+
+<ParamField body="CustomData" type="object">
+  Arbitrary JSON data for custom UI extensions. Not interpreted by the core app.
+</ParamField>
+
+**Response:** `204 No Content`
+
+```bash
+curl -X PUT "http://localhost:9090/api/app/user-settings" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "CultureCode": "en",
+    "ChannelProtocol": "Udp",
+    "DropQuic": true,
+    "IncludeLocalNetwork": false
+  }'
+```
+
+---
+
+## GET /api/app/log.txt
+
+Download the current app log file as plain text. Includes diagnostic output when diagnostics mode has been run.
+
+**Response:** `text/plain`
+
+```bash
+curl -X GET "http://localhost:9090/api/app/log.txt"
+```
+
+---
+
+## GET /api/app/installed-apps
+
+List all installed applications on the device. Used to populate the split-tunneling app selector in the UI. Only available on platforms that support per-app split tunneling.
+
+**Response:** `DeviceAppInfo[]`
+
+<ResponseField name="AppId" type="string">
+  Platform-specific application identifier (package name on Android).
+</ResponseField>
+
+<ResponseField name="AppName" type="string">
+  Human-readable display name of the application.
+</ResponseField>
+
+<ResponseField name="IconPng" type="string (base64)">
+  Base64-encoded PNG icon for the application.
+</ResponseField>
+
+```bash
+curl -X GET "http://localhost:9090/api/app/installed-apps"
+```
+
+---
+
+## POST /api/app/version-check
+
+Trigger an immediate check for application updates. The result is stored in `AppState.UpdaterStatus`.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/app/version-check"
+```
+
+---
+
+## GET /api/app/countries
+
+Get the list of countries that have VPN servers available for the active client profiles.
+
+**Response:** `CountryInfo[]`
+
+<ResponseField name="RegionCode" type="string">
+  ISO 3166-1 alpha-2 country code (e.g., `"US"`, `"DE"`).
+</ResponseField>
+
+<ResponseField name="RegionName" type="string">
+  Localized country name.
+</ResponseField>
+
+```bash
+curl -X GET "http://localhost:9090/api/app/countries"
+```
+
+---
+
+## GET /api/app/supported-split-by-countries
+
+Get the list of countries available for country-based split tunneling. This may differ from the countries returned by `/api/app/countries`.
+
+**Response:** `CountryInfo[]`
+
+```bash
+curl -X GET "http://localhost:9090/api/app/supported-split-by-countries"
+```
+
+---
+
+## GET /api/app/split-by-ips
+
+Retrieve the current IP-based split tunneling configuration.
+
+**Response:** `SplitByIps`
+
+```bash
+curl -X GET "http://localhost:9090/api/app/split-by-ips"
+```
+
+---
+
+## PUT /api/app/split-by-ips
+
+Update IP-based split tunneling rules.
+
+**Request body:** `SplitByIps`
+
+**Response:** `204 No Content`
+
+---
+
+## GET /api/app/split-by-domains
+
+Retrieve the current domain-based split tunneling configuration.
+
+**Response:** `SplitByDomains`
+
+```bash
+curl -X GET "http://localhost:9090/api/app/split-by-domains"
+```
+
+---
+
+## PUT /api/app/split-by-domains
+
+Update domain-based split tunneling rules.
+
+**Request body:** `SplitByDomains`
+
+**Response:** `204 No Content`
+
+---
+
+## Response Objects
+
+### AppData Object
+
+Returned by `GET /api/app/config` and `PATCH /api/app/configure`. Contains the full app snapshot needed for UI initialization.
+
+<ResponseField name="Features" type="AppFeatures">
+  Static capabilities of the app build (supported features, IDs, version).
+
+  <Expandable title="AppFeatures properties">
+    <ResponseField name="AppId" type="string">Unique application identifier.</ResponseField>
+    <ResponseField name="AppName" type="string">Display name of the app.</ResponseField>
+    <ResponseField name="Version" type="string">Current app version string.</ResponseField>
+    <ResponseField name="WebUiPort" type="integer">Port the embedded web server is listening on.</ResponseField>
+    <ResponseField name="IsAccountSupported" type="boolean">Whether account/sign-in features are available.</ResponseField>
+    <ResponseField name="IsBillingSupported" type="boolean">Whether in-app purchase is available.</ResponseField>
+    <ResponseField name="IsAddAccessKeySupported" type="boolean">Whether users can add custom access keys.</ResponseField>
+    <ResponseField name="IsExcludeAppsSupported" type="boolean">Whether per-app exclusion split tunneling is supported.</ResponseField>
+    <ResponseField name="IsIncludeAppsSupported" type="boolean">Whether per-app inclusion split tunneling is supported.</ResponseField>
+    <ResponseField name="IsPremiumFlagSupported" type="boolean">Whether premium server indicators are shown.</ResponseField>
+    <ResponseField name="IsAdSupported" type="boolean">Whether rewarded ads are available.</ResponseField>
+    <ResponseField name="IsProxySupported" type="boolean">Whether proxy endpoint configuration is available.</ResponseField>
+    <ResponseField name="IsTv" type="boolean">Whether the app is running in TV mode.</ResponseField>
+    <ResponseField name="ChannelProtocols" type="string[]">Supported channel protocols (e.g., `["Udp", "Tcp"]`).</ResponseField>
+    <ResponseField name="PremiumFeatures" type="string[]">List of features that require a premium subscription.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="State" type="AppState">
+  Current runtime state of the app. See [AppState object](#appstate-object).
+</ResponseField>
+
+<ResponseField name="UserSettings" type="UserSettings">
+  Current persisted user preferences.
+</ResponseField>
+
+<ResponseField name="ClientProfileInfos" type="ClientProfileInfo[]">
+  All configured client profiles.
+</ResponseField>
+
+<ResponseField name="AvailableCultureInfos" type="UiCultureInfo[]">
+  Supported UI cultures for language selection.
+</ResponseField>
+
+---
+
+### AppState Object
+
+Returned by `GET /api/app/state`. Reflects the live state of the VPN engine.
+
+<ResponseField name="ConnectionState" type="string">
+  Current connection lifecycle state. One of:
+  `None`, `Initializing`, `Waiting`, `WaitingForAd`, `Diagnosing`, `ValidatingProxies`,
+  `FindingReachableServer`, `FindingBestServer`, `Connecting`, `Connected`, `Unstable`, `Disconnecting`.
+</ResponseField>
+
+<ResponseField name="IsIdle" type="boolean">
+  `true` when the app is disconnected and no operation is in progress.
+</ResponseField>
+
+<ResponseField name="CanConnect" type="boolean">
+  `true` when a connect operation can be initiated.
+</ResponseField>
+
+<ResponseField name="CanDisconnect" type="boolean">
+  `true` when a disconnect operation can be initiated.
+</ResponseField>
+
+<ResponseField name="CanDiagnose" type="boolean">
+  `true` when diagnostics can be started.
+</ResponseField>
+
+<ResponseField name="IsDiagnosing" type="boolean">
+  `true` while a diagnostic run is in progress.
+</ResponseField>
+
+<ResponseField name="LastError" type="ApiError | null">
+  The most recent error that occurred, or `null` if none. Clear it with `POST /api/app/clear-last-error`.
+</ResponseField>
+
+<ResponseField name="SessionInfo" type="AppSessionInfo | null">
+  Session details when connected, including server location, access info, and client public IP.
+
+  <Expandable title="AppSessionInfo properties">
+    <ResponseField name="IsPremiumSession" type="boolean">Whether this is a premium session.</ResponseField>
+    <ResponseField name="ClientPublicIpAddress" type="string">The public IP address assigned by the server.</ResponseField>
+    <ResponseField name="ServerVersion" type="string">Version of the connected VpnHood server.</ResponseField>
+    <ResponseField name="CreatedTime" type="string (ISO 8601)">Session creation timestamp.</ResponseField>
+    <ResponseField name="ServerLocationInfo" type="object">Geographic location info for the server.</ResponseField>
+    <ResponseField name="IsLocalNetworkAllowed" type="boolean">Whether local network traffic bypasses the tunnel.</ResponseField>
+    <ResponseField name="IsTcpProxySupported" type="boolean">Whether the server supports TCP proxy mode.</ResponseField>
+    <ResponseField name="ChannelProtocols" type="string[]">Active channel protocols in use.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="SessionStatus" type="AppSessionStatus | null">
+  Live session statistics when connected.
+
+  <Expandable title="AppSessionStatus properties">
+    <ResponseField name="Speed" type="Traffic">Current tunnel throughput (`Sent` and `Received` bytes per second).</ResponseField>
+    <ResponseField name="SessionTraffic" type="Traffic">Total traffic for this session.</ResponseField>
+    <ResponseField name="CycleTraffic" type="Traffic">Traffic used in the current billing cycle.</ResponseField>
+    <ResponseField name="TotalTraffic" type="Traffic">Lifetime traffic for this access.</ResponseField>
+    <ResponseField name="SessionMaxTraffic" type="integer">Maximum traffic allowed for the session (bytes). `0` means unlimited.</ResponseField>
+    <ResponseField name="SessionExpirationTime" type="string | null">When the session expires, or `null` if it does not expire.</ResponseField>
+    <ResponseField name="CanExtendByRewardedAd" type="boolean">Whether the session can be extended via a rewarded ad.</ResponseField>
+    <ResponseField name="ActiveClientCount" type="integer | null">Number of active clients sharing this access.</ResponseField>
+    <ResponseField name="ChannelProtocol" type="string">Active channel protocol (`Tcp` or `Udp`).</ResponseField>
+    <ResponseField name="IsTcpProxy" type="boolean">Whether TCP proxy mode is active.</ResponseField>
+    <ResponseField name="IsDropQuic" type="boolean">Whether QUIC traffic is being dropped.</ResponseField>
+    <ResponseField name="UnstableCount" type="integer">Number of instability events since connection.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="ClientProfile" type="ClientProfileBaseInfo | null">
+  Minimal info about the active client profile.
+</ResponseField>
+
+<ResponseField name="ConnectRequestTime" type="string | null">
+  Timestamp when the current connect/diagnose request was initiated.
+</ResponseField>
+
+<ResponseField name="UpdaterStatus" type="AppUpdaterStatus | null">
+  Result of the last update check, or `null` if not yet checked.
+</ResponseField>
+
+<ResponseField name="PurchaseState" type="string | null">
+  Current in-app purchase state if a purchase is in progress.
+</ResponseField>
+
+<ResponseField name="ClientCountryInfo" type="CountryInfo | null">
+  Detected country of the client, used for split-by-country defaults.
+</ResponseField>

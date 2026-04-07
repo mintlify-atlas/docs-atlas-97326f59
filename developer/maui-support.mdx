@@ -1,0 +1,255 @@
+---
+title: "MAUI support"
+description: "Build cross-platform VPN apps using .NET MAUI with VpnHood"
+---
+
+VpnHood has first-class support for .NET MAUI through the `VpnHood.AppLib.Maui.Common` package. It handles the platform-specific initialization of `VpnHoodApp` on Android and Windows, so your shared MAUI code only needs to configure `AppOptions` and call a single `Init` method.
+
+---
+
+## Available packages
+
+<CardGroup cols={2}>
+  <Card title="VpnHood.AppLib.Maui.Common" icon="layer-group">
+    Shared MAUI integration. Provides `VpnHoodAppMaui.Init()` which dispatches to the correct platform implementation at build time using `#if ANDROID / WINDOWS` conditional compilation.
+  </Card>
+  <Card title="VpnHood.AppLib.Android.Common" icon="android">
+    Android-specific VPN service, device abstraction (`AndroidDevice`), culture provider, and UI context support. Required for Android targets.
+  </Card>
+  <Card title="VpnHood.AppLib.Win.Common" icon="windows">
+    Windows-specific VPN adapter integration and WinDivert driver setup. Required for Windows targets.
+  </Card>
+  <Card title="VpnHood.AppLib.Linux.Common" icon="linux">
+    Linux-specific TUN adapter integration. Use for Linux desktop targets.
+  </Card>
+</CardGroup>
+
+### Web UI and API packages
+
+<CardGroup cols={2}>
+  <Card title="VpnHood.AppLib.WebServer" icon="server">
+    Embeds an ASP.NET Core web server inside the app process. The web server hosts the VpnHood REST API and serves the bundled web UI over a local HTTP port.
+  </Card>
+  <Card title="VpnHood.AppLib.Swagger" icon="book-open">
+    Adds Swagger/OpenAPI documentation to the embedded web server. Useful during development to explore and test the REST API interactively.
+  </Card>
+</CardGroup>
+
+---
+
+## Project setup
+
+<Steps>
+  <Step title="Create a MAUI project">
+    ```bash
+    dotnet new maui -n MyVpnApp
+    cd MyVpnApp
+    ```
+  </Step>
+  <Step title="Add NuGet references">
+    Add the packages appropriate for your target platforms to your `.csproj`:
+
+    ```xml
+    <ItemGroup>
+      <!-- Shared -->
+      <PackageReference Include="VpnHood.AppLib.Maui.Common" Version="*" />
+
+      <!-- Android -->
+      <PackageReference Include="VpnHood.AppLib.Android.Common"
+                        Condition="'$(TargetFramework)' == 'net9.0-android'" Version="*" />
+      <PackageReference Include="VpnHood.AppLib.Android.Ads.AdMob"
+                        Condition="'$(TargetFramework)' == 'net9.0-android'" Version="*" />
+      <PackageReference Include="VpnHood.AppLib.Android.GooglePlay"
+                        Condition="'$(TargetFramework)' == 'net9.0-android'" Version="*" />
+
+      <!-- Windows -->
+      <PackageReference Include="VpnHood.AppLib.Win.Common"
+                        Condition="'$(TargetFramework)' == 'net9.0-windows10.0.19041.0'" Version="*" />
+
+      <!-- Web UI (all platforms) -->
+      <PackageReference Include="VpnHood.AppLib.WebServer" Version="*" />
+    </ItemGroup>
+    ```
+  </Step>
+  <Step title="Configure AppOptions">
+    Create a factory method that builds `AppOptions`. Keep this in shared code:
+
+    ```csharp
+    // Shared/AppConfig.cs
+    using VpnHood.AppLib;
+
+    public static class AppConfig
+    {
+        public static AppOptions CreateOptions() => new AppOptions(
+            appId:             "com.example.myvpn",
+            storageFolderName: "MyVpn",
+            isDebugMode:       false)
+        {
+            AccessKeys       = ["vh://eyJ2..."],  // your built-in access key
+            WebUiPort        = 9090,
+            WebUiHostName    = "localhost",
+            IsLocalNetworkSupported = false,
+            AutoDiagnose     = true,
+            // Add ad and billing providers for your target platform
+        };
+    }
+    ```
+  </Step>
+  <Step title="Initialize VpnHoodAppMaui">
+    Call `VpnHoodAppMaui.Init` as early as possible during app startup — before `MauiApp` is built. Pass a factory lambda rather than a pre-built `AppOptions` so that platform-specific providers (e.g. `AndroidDevice`) are created on the correct thread.
+
+    ```csharp
+    // MauiProgram.cs
+    using VpnHood.AppLib.Maui.Common;
+
+    public static class MauiProgram
+    {
+        public static MauiApp CreateMauiApp()
+        {
+            VpnHoodAppMaui.Init(() => AppConfig.CreateOptions());
+
+            var builder = MauiApp.CreateBuilder();
+            builder.UseMauiApp<App>();
+            return builder.Build();
+        }
+    }
+    ```
+
+    Internally, `VpnHoodAppMaui.Init` dispatches to `VpnHoodAppMauiAndroid.Init` on Android and `VpnHoodAppMauiWin.Init` on Windows. On Android it also detects when the process is the VPN service background process and skips UI initialization in that case.
+  </Step>
+  <Step title="Android: declare the VPN service">
+    Add the VPN service declaration and required permissions to `AndroidManifest.xml`:
+
+    ```xml
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application ...>
+      <service
+        android:name="VpnHood.Core.Client.Device.Droid.VpnHoodAndroidVpnService"
+        android:permission="android.permission.BIND_VPN_SERVICE"
+        android:exported="false"
+        android:foregroundServiceType="systemExempted">
+        <intent-filter>
+          <action android:name="android.net.VpnService" />
+        </intent-filter>
+      </service>
+    </application>
+    ```
+  </Step>
+  <Step title="Start the embedded web server (optional)">
+    If your UI is a web app served by `VpnHood.AppLib.WebServer`, start the web server after `VpnHoodApp` is initialized:
+
+    ```csharp
+    using VpnHood.AppLib.WebServer;
+
+    // After VpnHoodAppMaui.Init(...)
+    VpnHoodAppWebServer.Init(
+        VpnHoodApp.Instance,
+        port: AppConfig.CreateOptions().WebUiPort!.Value,
+        spaZipData: ReadSpaZipData());
+    ```
+
+    The web server binds to `http://localhost:{WebUiPort}` and exposes the full VpnHood REST API. Your MAUI `WebView` or a system browser can then load `http://localhost:9090` to render the UI.
+  </Step>
+</Steps>
+
+---
+
+## Recommended folder structure
+
+```
+MyVpnApp/
+├── MyVpnApp.csproj           # MAUI multi-target project
+├── MauiProgram.cs            # VpnHoodAppMaui.Init() call
+├── AppConfig.cs              # AppOptions factory
+├── App.xaml / App.xaml.cs    # MAUI application shell
+├── Platforms/
+│   ├── Android/
+│   │   ├── AndroidManifest.xml
+│   │   └── MainApplication.cs
+│   └── Windows/
+│       └── Package.appxmanifest
+└── wwwroot/                  # compiled web UI (served by WebServer)
+    └── app.zip
+```
+
+---
+
+## AppOptions configuration for MAUI
+
+<AccordionGroup>
+  <Accordion title="WebUiPort and WebUiHostName">
+    Set `WebUiPort` to the port the embedded `VpnHood.AppLib.WebServer` will listen on. `WebUiHostName` defaults to `localhost`. Choose a port that is unlikely to conflict with other local services (e.g. `9090`).
+
+    ```csharp
+    new AppOptions("com.example.myvpn", "MyVpn", false) {
+        WebUiPort     = 9090,
+        WebUiHostName = "localhost"
+    }
+    ```
+  </Accordion>
+  <Accordion title="DeviceUiProvider">
+    `IDeviceUiProvider` is a platform callback interface used by VpnHoodApp to trigger system dialogs (e.g. the Android VPN permission dialog). On Android, the platform provider is created automatically by `AndroidDevice.Create()`. On Windows, it is provided by the Win.Common package.
+
+    ```csharp
+    new AppOptions("com.example.myvpn", "MyVpn", false) {
+        DeviceUiProvider = new MyCustomUiProvider()
+    }
+    ```
+  </Accordion>
+  <Accordion title="CultureProvider">
+    `IAppCultureProvider` lets VpnHoodApp read and write the user's selected locale. On Android, `AndroidAppCultureProvider.CreateIfSupported()` is called automatically by `VpnHoodAppMauiAndroid`. For custom multi-language support, supply your own implementation:
+
+    ```csharp
+    new AppOptions("com.example.myvpn", "MyVpn", false) {
+        CultureProvider = new MyCultureProvider()
+    }
+    ```
+  </Accordion>
+  <Accordion title="AccessKeys">
+    Built-in access keys are imported as non-deletable client profiles on first run. Distribute your server's access key here so users can connect without any manual setup:
+
+    ```csharp
+    new AppOptions("com.example.myvpn", "MyVpn", false) {
+        AccessKeys = ["vh://eyJ2IjoiNC..."]
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Swagger / OpenAPI
+
+Add `VpnHood.AppLib.Swagger` to expose interactive API documentation at `http://localhost:{port}/swagger` during development:
+
+```xml
+<PackageReference Include="VpnHood.AppLib.Swagger" Version="*" />
+```
+
+Enable it when starting the web server:
+
+```csharp
+VpnHoodAppWebServer.Init(
+    app:          VpnHoodApp.Instance,
+    port:         9090,
+    spaZipData:   null,
+    addSwagger:   true);   // enables the Swagger UI
+```
+
+<Note>
+Disable Swagger in production builds to avoid exposing your API surface to other apps on the device. Use `isDebugMode` or a build constant to gate the `addSwagger` parameter.
+</Note>
+
+---
+
+## Sample application
+
+A complete reference MAUI VPN application that demonstrates this architecture — including Android and Windows targets, Google Play billing, AdMob ads, and the embedded web UI — is available at:
+
+[https://github.com/vpnhood/VpnHood.App.Samples](https://github.com/vpnhood/VpnHood.App.Samples)
+
+Clone the repository and open the solution in Visual Studio 2022 or Rider. The sample uses the public VpnHood test server so you can run it without deploying your own server.

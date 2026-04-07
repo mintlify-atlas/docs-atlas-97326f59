@@ -1,0 +1,55 @@
+---
+title: "Server overview"
+description: "An overview of the VpnHood server, its features, and deployment modes."
+---
+
+VpnHood Server is a high-performance, self-hosted VPN server built entirely in C# and distributed as open-source (LGPL) .NET packages. It is designed for easy deployment with minimal system configuration — no firewall rules, no root access, and no network administration required.
+
+## Features
+
+- **Zero network configuration** — no firewall rules or port forwarding needed out of the box.
+- **No admin privileges required** — the server process runs as a regular user.
+- **Hot restart with session persistence** — active client sessions survive a server restart.
+- **Built-in user management** — the FileAccessManager provides token-based user management without any external dependencies.
+- **NetScan protector** — detects and limits clients that aggressively scan the network.
+- **Reserved proxy support** — works seamlessly behind reverse proxies.
+- **IPv4 and IPv6** — full dual-stack support.
+- **Protocols** — TCP, UDP, and cloaked (DPI-resistant) tunneling.
+
+## Supported platforms
+
+| Platform | Notes |
+|---|---|
+| Windows 10 / 11 / Server | x64 |
+| Linux | x64 |
+
+## Deployment modes
+
+VpnHood Server supports two access manager backends. You choose one by configuring `appsettings.json`.
+
+### FileAccessManager (built-in)
+
+The default mode. Access tokens are stored on disk and managed through the server CLI. No external service is required. This is the right choice for standalone deployments where you want to run a self-contained server.
+
+### HttpAccessManager (external REST API)
+
+Delegate all access control to an external HTTP service that implements the `IAccessManager` REST contract. This mode is suited for multi-server deployments, SaaS platforms, or any scenario that requires a centralized user database, custom billing logic, or integration with an existing identity system.
+
+See [Access manager](/server/access-manager) for a full comparison and configuration instructions.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/server/installation">
+    Install and run the VpnHood server on Windows or Linux.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/server/configuration">
+    Configure endpoints, logging, and session options via appsettings.json.
+  </Card>
+  <Card title="Access manager" icon="shield-halved" href="/server/access-manager">
+    Understand the two access manager modes and configure the one that fits your deployment.
+  </Card>
+  <Card title="Access tokens" icon="key" href="/server/access-tokens">
+    Generate and distribute access tokens that clients use to connect.
+  </Card>
+</CardGroup>

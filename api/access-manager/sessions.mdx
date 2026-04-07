@@ -1,0 +1,403 @@
+---
+title: "Session Endpoints"
+description: "Session management endpoints your access manager must implement"
+---
+
+Session endpoints are called by the VpnHood server to manage the lifecycle of VPN sessions. Your access manager must implement all of these endpoints.
+
+---
+
+## POST /session
+
+**Session_Create** — authorize a new session for a connecting client.
+
+The VpnHood server calls this endpoint when a client presents its access token and requests a connection. Your access manager validates the client, checks quota, and either approves or rejects the session.
+
+**Request body:** `SessionRequestEx`
+
+<ParamField body="TokenId" type="string" required>
+  The token identifier from the client's access key. Use this to look up the access record in your database.
+</ParamField>
+
+<ParamField body="ClientInfo" type="ClientInfo" required>
+  Information about the connecting client.
+
+  <Expandable title="ClientInfo properties">
+    <ParamField body="ClientId" type="string">Unique identifier for this client installation.</ParamField>
+    <ParamField body="ClientVersion" type="string">Client application version string.</ParamField>
+    <ParamField body="UserAgent" type="string">Client user agent string.</ParamField>
+    <ParamField body="MinProtocolVersion" type="integer">Minimum protocol version supported by the client.</ParamField>
+    <ParamField body="MaxProtocolVersion" type="integer">Maximum protocol version supported by the client.</ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="HostEndPoint" type="string" required>
+  The server endpoint (IP:Port) the client connected to (e.g., `"203.0.113.1:443"`).
+</ParamField>
+
+<ParamField body="ClientIp" type="string" required>
+  The client's source IP address as seen by the server. May be `null` for older protocol versions.
+</ParamField>
+
+<ParamField body="EncryptedClientId" type="string (base64)">
+  Encrypted client identifier for privacy-preserving deduplication.
+</ParamField>
+
+<ParamField body="ServerLocation" type="string">
+  Requested server location code (e.g., `"US"`, `"DE"`). Your access manager may use this to redirect to a different server.
+</ParamField>
+
+<ParamField body="PlanId" type="string">
+  The requested connection plan. One of `Normal`, `PremiumByTrial`, `PremiumByRewardedAd`, `Status`.
+</ParamField>
+
+<ParamField body="AccessCode" type="string">
+  Optional access code provided by the client to unlock premium features.
+</ParamField>
+
+<ParamField body="AllowRedirect" type="boolean">
+  Whether the client accepts a redirect to a different server. Defaults to `true`.
+</ParamField>
+
+<ParamField body="ClientCountry" type="string">
+  ISO 3166-1 alpha-2 country code of the client as detected by the server.
+</ParamField>
+
+<ParamField body="ExtraData" type="string">
+  Optional extra data passed through from the client, defined by the token issuer.
+</ParamField>
+
+<ParamField body="IsIpV6Supported" type="boolean">
+  Whether the client supports IPv6.
+</ParamField>
+
+<ParamField body="RemoteEndPoint" type="string">
+  The full remote endpoint of the client connection (IP:Port).
+</ParamField>
+
+<ParamField body="ProtocolVersion" type="integer">
+  Protocol version negotiated for this session.
+</ParamField>
+
+**Response:** `SessionResponseEx`
+
+```bash
+# Example: VpnHood server calls your access manager
+POST https://your-access-manager.example.com/session
+Authorization: Bearer your-secret-token
+Content-Type: application/json
+
+{
+  "TokenId": "token-abc123",
+  "ClientInfo": {
+    "ClientId": "client-uuid-here",
+    "ClientVersion": "3.0.500",
+    "UserAgent": "VpnHood/3.0.500 (Android)",
+    "MinProtocolVersion": 8,
+    "MaxProtocolVersion": 10
+  },
+  "HostEndPoint": "203.0.113.1:443",
+  "ClientIp": "198.51.100.42",
+  "EncryptedClientId": "base64encodeddata==",
+  "PlanId": "Normal",
+  "AllowRedirect": true,
+  "ClientCountry": "US",
+  "ProtocolVersion": 10,
+  "ExtraData": null,
+  "AccessCode": null
+}
+```
+
+Example approval response:
+
+```json
+{
+  "ErrorCode": "Ok",
+  "SessionId": 12345,
+  "SessionKey": "base64encodedkey==",
+  "ServerLocation": "US",
+  "AccessInfo": {
+    "IsNew": false,
+    "CreatedTime": "2024-06-01T00:00:00Z",
+    "LastUsedTime": "2024-11-01T12:00:00Z",
+    "ExpirationTime": "2025-06-01T00:00:00Z",
+    "IsPremium": true,
+    "MaxCycleTraffic": 107374182400,
+    "MaxTotalTraffic": 0,
+    "MaxDeviceCount": 5,
+    "DeviceLifeSpan": 30
+  },
+  "AccessUsage": {
+    "IsPremium": true,
+    "CycleTraffic": { "Sent": 1048576, "Received": 5242880 },
+    "TotalTraffic": { "Sent": 104857600, "Received": 524288000 },
+    "MaxTraffic": 107374182400,
+    "ExpirationTime": null,
+    "CanExtendByRewardedAd": false
+  },
+  "AdRequirement": "None",
+  "ProtocolVersion": 10
+}
+```
+
+Example rejection response (quota exceeded):
+
+```json
+{
+  "ErrorCode": "AccessTrafficOverflow",
+  "ErrorMessage": "Monthly bandwidth quota exceeded"
+}
+```
+
+---
+
+## GET /session/{sessionId}
+
+**Session_Get** — verify that a session is still valid and retrieve its current state.
+
+<ParamField path="sessionId" type="integer (uint64)" required>
+  The session ID previously assigned by `POST /session`.
+</ParamField>
+
+<ParamField query="hostEndPoint" type="string" required>
+  The server endpoint that is hosting this session.
+</ParamField>
+
+<ParamField query="clientIp" type="string">
+  The client's IP address. Optional.
+</ParamField>
+
+**Response:** `SessionResponseEx`
+
+```bash
+GET https://your-access-manager.example.com/session/12345?hostEndPoint=203.0.113.1:443&clientIp=198.51.100.42
+Authorization: Bearer your-secret-token
+```
+
+---
+
+## GET /session
+
+**Session_GetAll** — list all active sessions. Used by the server to reconcile state on restart.
+
+**Response:** `SessionResponseEx[]`
+
+```bash
+GET https://your-access-manager.example.com/session
+Authorization: Bearer your-secret-token
+```
+
+---
+
+## POST /session/{sessionId}/usage
+
+**Session_AddUsage** — report bandwidth consumed by a session since the last report.
+
+<ParamField path="sessionId" type="integer (uint64)" required>
+  The session ID to report usage for.
+</ParamField>
+
+**Request body:**
+
+<ParamField body="Sent" type="integer">
+  Bytes sent from the VPN server to the client since the last report.
+</ParamField>
+
+<ParamField body="Received" type="integer">
+  Bytes received by the VPN server from the client since the last report.
+</ParamField>
+
+<ParamField body="AdData" type="string">
+  Optional ad completion data if the session was extended via a rewarded ad.
+</ParamField>
+
+**Response:** `SessionResponse`
+
+```bash
+POST https://your-access-manager.example.com/session/12345/usage
+Authorization: Bearer your-secret-token
+Content-Type: application/json
+
+{
+  "Sent": 1048576,
+  "Received": 5242880
+}
+```
+
+Response (session continues normally):
+
+```json
+{
+  "ErrorCode": "Ok",
+  "AccessUsage": {
+    "IsPremium": true,
+    "CycleTraffic": { "Sent": 2097152, "Received": 10485760 },
+    "MaxTraffic": 107374182400,
+    "ExpirationTime": null,
+    "CanExtendByRewardedAd": false
+  }
+}
+```
+
+Response (terminate session — quota exceeded):
+
+```json
+{
+  "ErrorCode": "AccessTrafficOverflow",
+  "ErrorMessage": "Bandwidth limit reached"
+}
+```
+
+---
+
+## POST /session/usage
+
+**Session_AddUsages** — batch usage reporting for multiple sessions in a single call. More efficient than individual calls during high session counts.
+
+**Request body:** `SessionUsage[]`
+
+<ParamField body="[].SessionId" type="integer (uint64)" required>
+  The session ID this usage record belongs to.
+</ParamField>
+
+<ParamField body="[].Sent" type="integer">
+  Bytes sent for this session since the last report.
+</ParamField>
+
+<ParamField body="[].Received" type="integer">
+  Bytes received for this session since the last report.
+</ParamField>
+
+<ParamField body="[].ErrorCode" type="string">
+  If set to a non-`Ok` value, this signals that the session has ended with an error. Use `AccessExpired`, `AccessTrafficOverflow`, etc.
+</ParamField>
+
+<ParamField body="[].AdData" type="string">
+  Optional ad completion data for ad-extended sessions.
+</ParamField>
+
+**Response:** `{ [sessionId: string]: SessionResponse }`
+
+A map from session ID (as a string) to a `SessionResponse` for each session included in the batch.
+
+```bash
+POST https://your-access-manager.example.com/session/usage
+Authorization: Bearer your-secret-token
+Content-Type: application/json
+
+[
+  { "SessionId": 12345, "Sent": 1048576, "Received": 5242880 },
+  { "SessionId": 12346, "Sent": 204800,  "Received": 1024000 }
+]
+```
+
+Response:
+
+```json
+{
+  "12345": { "ErrorCode": "Ok" },
+  "12346": { "ErrorCode": "Ok" }
+}
+```
+
+---
+
+## DELETE /session/{sessionId}
+
+**Session_Close** — the session has ended. Record final traffic and clean up.
+
+<ParamField path="sessionId" type="integer (uint64)" required>
+  The session ID that is closing.
+</ParamField>
+
+**Request body:** `Traffic`
+
+<ParamField body="Sent" type="integer">
+  Total bytes sent for this session (final tally).
+</ParamField>
+
+<ParamField body="Received" type="integer">
+  Total bytes received for this session (final tally).
+</ParamField>
+
+**Response:** `SessionResponse`
+
+```bash
+DELETE https://your-access-manager.example.com/session/12345
+Authorization: Bearer your-secret-token
+Content-Type: application/json
+
+{ "Sent": 10485760, "Received": 52428800 }
+```
+
+---
+
+## SessionResponse Object
+
+The base response returned by usage and close calls.
+
+<ResponseField name="ErrorCode" type="string">
+  Session status code. `Ok` means the session may continue. Other values signal the server to terminate the session.
+
+  | Value | Meaning |
+  |-------|---------|
+  | `Ok` | Session is valid and may continue. |
+  | `GeneralError` | Unspecified general error. |
+  | `AccessError` | Client is not authorized. |
+  | `PlanRejected` | The requested connect plan was rejected by the access manager. |
+  | `SessionClosed` | The session has been closed. |
+  | `SessionSuppressedBy` | Session was suppressed by a higher-priority session from the same access. |
+  | `SessionError` | A session-level error occurred. |
+  | `SessionExpired` | The session has passed its expiration time. |
+  | `AccessExpired` | The access token has expired. |
+  | `AccessCodeRejected` | The provided access code was invalid or rejected. |
+  | `AccessLocked` | The access is currently locked (e.g., too many failed attempts). |
+  | `AccessTrafficOverflow` | Bandwidth quota exceeded. |
+  | `DailyLimitExceeded` | Daily traffic limit has been reached. |
+  | `NoServerAvailable` | No VPN server is available to handle the session. |
+  | `PremiumLocation` | The requested location requires a premium subscription. |
+  | `AdError` | An error occurred during ad processing. |
+  | `RewardedAdRejected` | The rewarded ad was not completed successfully. |
+  | `Maintenance` | The access manager is in maintenance mode. |
+  | `RedirectHost` | Client should reconnect to a different server (see `RedirectServerTokens`). |
+  | `UnsupportedClient` | The client version is not supported. |
+  | `UnsupportedServer` | The server version is not supported by the client. |
+</ResponseField>
+
+<ResponseField name="ErrorMessage" type="string | null">
+  Optional human-readable message to accompany the error code.
+</ResponseField>
+
+<ResponseField name="AccessUsage" type="AccessUsage | null">
+  Updated usage counters after this operation.
+
+  <Expandable title="AccessUsage properties">
+    <ResponseField name="IsPremium" type="boolean">Whether this session has premium status.</ResponseField>
+    <ResponseField name="CycleTraffic" type="Traffic">Bytes used in the current billing cycle (`Sent` + `Received`).</ResponseField>
+    <ResponseField name="TotalTraffic" type="Traffic">Lifetime bytes used for this access.</ResponseField>
+    <ResponseField name="MaxTraffic" type="integer">Session traffic limit in bytes. `0` means unlimited.</ResponseField>
+    <ResponseField name="ExpirationTime" type="string | null">Session expiration time.</ResponseField>
+    <ResponseField name="CanExtendByRewardedAd" type="boolean">Whether a rewarded ad can extend the session.</ResponseField>
+    <ResponseField name="ActiveClientCount" type="integer | null">Number of concurrent clients using this access.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="SuppressedBy" type="string">
+  If non-zero, indicates the session was suppressed by another session of the same or higher priority.
+</ResponseField>
+
+<ResponseField name="RedirectServerTokens" type="ServerToken[] | null">
+  If set, the client will reconnect using one of these alternative server tokens.
+</ResponseField>
+
+<ResponseField name="ClientPublicAddress" type="string | null">
+  The client's detected public IP address, returned for informational purposes.
+</ResponseField>
+
+<ResponseField name="ClientCountry" type="string | null">
+  Detected country of the client.
+</ResponseField>
+
+<ResponseField name="AccessKey" type="string | null">
+  An updated access key to give to the client (e.g., after token rotation).
+</ResponseField>

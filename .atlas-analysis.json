@@ -1,0 +1,120 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "VpnHood",
+  "projectDescription": "An open-source, undetectable VPN engine for .NET developers — providing modular NuGet packages for building cross-platform VPN clients and servers that bypass deep packet inspection.",
+  "theme": "palm",
+  "primaryColor": "#1c2571",
+  "lightColor": "#8494b4",
+  "darkColor": "#cfd3e2",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "how-it-works"
+            ]
+          },
+          {
+            "group": "Client",
+            "pages": [
+              "client/overview",
+              "client/installation",
+              "client/configuration",
+              "client/split-tunneling",
+              "client/protocols"
+            ]
+          },
+          {
+            "group": "Server",
+            "pages": [
+              "server/overview",
+              "server/installation",
+              "server/configuration",
+              "server/access-manager",
+              "server/access-tokens"
+            ]
+          },
+          {
+            "group": "Developer Guide",
+            "pages": [
+              "developer/embedding-client",
+              "developer/custom-access-manager",
+              "developer/ads-integration",
+              "developer/billing-integration",
+              "developer/maui-support"
+            ]
+          },
+          {
+            "group": "Resources",
+            "pages": [
+              "resources/security-audit",
+              "resources/faq",
+              "resources/changelog"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "App REST API",
+            "pages": [
+              "api/overview",
+              "api/app",
+              "api/client-profiles",
+              "api/account",
+              "api/billing"
+            ]
+          },
+          {
+            "group": "Access Manager API",
+            "pages": [
+              "api/access-manager/overview",
+              "api/access-manager/sessions",
+              "api/access-manager/server"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Undetectable VPN tunneling that bypasses deep packet inspection (DPI)",
+    "Cross-platform support: Windows, Linux, Android (with iOS in development)",
+    "Multiple protocols: TCP, UDP, QUIC, and Cloaked combinations",
+    "Split tunneling by IP ranges, domains, apps, and countries",
+    "Modular NuGet package distribution for easy integration",
+    "Built-in user management with extensible REST API access manager",
+    "MAUI support for building cross-platform VPN apps",
+    "Ads integration (AdMob, InMobi, Chartboost) and billing interfaces",
+    "Zero network configuration required for server deployment",
+    "Hot restart with persistent sessions"
+  ],
+  "publicApiSurface": [
+    "VpnHoodClient — Core VPN client class (VpnHood.Core.Client)",
+    "VpnHoodServer — Core VPN server class (VpnHood.Core.Server)",
+    "VpnHoodApp — High-level app wrapper class (VpnHood.AppLib)",
+    "IAccessManager — Interface for custom access manager implementations",
+    "FileAccessManager — Built-in file-based access manager",
+    "HttpAccessManager — Built-in HTTP-based access manager",
+    "ClientOptions — Configuration options for VPN client",
+    "ServerConfig — Configuration for VPN server",
+    "AppOptions — Configuration for VpnHoodApp",
+    "Token / ServerToken — Access key token model",
+    "IAppAccountProvider — Interface for custom account providers",
+    "IAppBillingProvider — Interface for custom billing providers",
+    "IAppAdProvider — Interface for custom ad providers",
+    "GET /api/app/state — Get current app connection state",
+    "POST /api/app/connect — Connect to VPN server",
+    "POST /api/app/disconnect — Disconnect from VPN server",
+    "PUT /api/client-profiles/access-keys — Add VPN profile by access key",
+    "GET /api/app/config — Get app configuration",
+    "PUT /api/app/user-settings — Update user settings"
+  ]
+}

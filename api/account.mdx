@@ -1,0 +1,173 @@
+---
+title: "Account API"
+description: "User account management via the /api/account endpoints"
+---
+
+The `/api/account` endpoints expose user identity, sign-in, and subscription management. These endpoints are only available when the app has been built with an `IAppAccountProvider` implementation configured.
+
+<Note>
+Account endpoints are optional. If `AppFeatures.IsAccountSupported` is `false`, all `/api/account` calls will return `404 Not Found`. Check this flag before rendering account-related UI.
+</Note>
+
+---
+
+## Extensible Account System
+
+VpnHood's account system is designed to be provider-agnostic. Your implementation of `IAppAccountProvider` connects to your own backend — whether that is Firebase, Auth0, a custom OAuth2 server, or any other identity provider.
+
+The interface requires:
+- An `IAppAuthenticationProvider` for sign-in flows
+- An optional `IAppBillingProvider` for in-app purchase integration
+- Methods to fetch accounts and list access keys
+
+---
+
+## GET /api/account
+
+Retrieve the currently signed-in account. Returns `null` if the user is not signed in.
+
+**Response:** `AppAccount | null`
+
+```bash
+curl -X GET "http://localhost:9090/api/account" \
+  -H "Content-Type: application/json"
+```
+
+Example response:
+
+```json
+{
+  "UserId": "user-123",
+  "Name": "Jane Smith",
+  "Email": "jane@example.com",
+  "SubscriptionId": "sub_abc123",
+  "ProviderPlanId": "premium_monthly",
+  "CreatedTime": "2024-01-15T10:00:00Z",
+  "ExpirationTime": "2025-01-15T10:00:00Z",
+  "PriceAmount": 4.99,
+  "PriceCurrency": "USD",
+  "IsAutoRenew": true,
+  "ProviderSubscriptionId": "stripe_sub_xyz"
+}
+```
+
+---
+
+## POST /api/account/refresh
+
+Force a refresh of the account data from the remote provider. Use this after a purchase completes to ensure the subscription state is up to date.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/account/refresh"
+```
+
+---
+
+## GET /api/account/is-signin-with-google-supported
+
+Check whether Google Sign-In is available on this device and app build. Returns `true` if the Google sign-in flow can be launched.
+
+**Response:** `boolean`
+
+```bash
+curl -X GET "http://localhost:9090/api/account/is-signin-with-google-supported"
+```
+
+---
+
+## POST /api/account/signin-with-google
+
+Launch the Google Sign-In flow. This triggers a native platform authentication dialog. The result is reflected in `GET /api/account` once complete.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/account/signin-with-google"
+```
+
+---
+
+## POST /api/account/sign-out
+
+Sign out the current user. Clears the stored credentials and access codes associated with the account.
+
+**Response:** `204 No Content`
+
+```bash
+curl -X POST "http://localhost:9090/api/account/sign-out"
+```
+
+---
+
+## GET /api/account/subscriptions/{subscriptionId}/access-keys
+
+List the access keys associated with a subscription. Access keys can be imported as client profiles via `PUT /api/client-profiles/access-keys`.
+
+<ParamField path="subscriptionId" type="string" required>
+  The subscription identifier, available in the `AppAccount.SubscriptionId` field.
+</ParamField>
+
+**Response:** `string[]` — array of `vh://` access key strings
+
+```bash
+curl -X GET "http://localhost:9090/api/account/subscriptions/sub_abc123/access-keys"
+```
+
+Example response:
+
+```json
+[
+  "vh://eyJ...",
+  "vh://eyK..."
+]
+```
+
+---
+
+## AppAccount Object
+
+<ResponseField name="UserId" type="string">
+  Unique identifier for the user in your account system.
+</ResponseField>
+
+<ResponseField name="Name" type="string | null">
+  Display name of the user.
+</ResponseField>
+
+<ResponseField name="Email" type="string | null">
+  Email address of the user.
+</ResponseField>
+
+<ResponseField name="SubscriptionId" type="string | null">
+  The active subscription identifier. Use this with the access-keys endpoint.
+</ResponseField>
+
+<ResponseField name="ProviderPlanId" type="string | null">
+  The plan identifier as known to the billing provider (e.g., a product SKU).
+</ResponseField>
+
+<ResponseField name="CreatedTime" type="string (ISO 8601) | null">
+  When the subscription was created.
+</ResponseField>
+
+<ResponseField name="ExpirationTime" type="string (ISO 8601) | null">
+  When the subscription expires. `null` for lifetime or untracked plans.
+</ResponseField>
+
+<ResponseField name="PriceAmount" type="number | null">
+  Price of the subscription in the billing currency.
+</ResponseField>
+
+<ResponseField name="PriceCurrency" type="string | null">
+  ISO 4217 currency code (e.g., `"USD"`, `"EUR"`).
+</ResponseField>
+
+<ResponseField name="IsAutoRenew" type="boolean | null">
+  Whether the subscription is set to auto-renew.
+</ResponseField>
+
+<ResponseField name="ProviderSubscriptionId" type="string | null">
+  The subscription identifier as assigned by the billing provider (e.g., a Stripe subscription ID).
+</ResponseField>

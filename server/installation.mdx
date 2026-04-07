@@ -1,0 +1,163 @@
+---
+title: "Server installation"
+description: "Install and run the VpnHood server on Windows or Linux."
+---
+
+You can run the VpnHood server in two ways: by downloading the pre-built binary from GitHub releases, or by embedding the NuGet packages into your own .NET application.
+
+<Note>
+  No administrator or root privileges are required. The server listens on port **443** (TCP and UDP) by default, but you can change this in `appsettings.json`. Because it does not need raw socket access or a kernel module, no firewall configuration is necessary.
+</Note>
+
+## Option 1: Pre-built binary
+
+<Tabs>
+  <Tab title="Windows">
+
+**Requirements:** Windows 10, 11, or Windows Server (x64). .NET runtime is bundled.
+
+<Steps>
+  <Step title="Download the release archive">
+    Download `VpnHoodServer-win-x64.zip` from the [GitHub releases page](https://github.com/vpnhood/VpnHood/releases/latest).
+  </Step>
+  <Step title="Extract the archive">
+    Extract the zip to any folder, for example `C:\VpnHoodServer`.
+  </Step>
+  <Step title="Start the server">
+    Open a terminal in the extracted folder and run:
+
+    ```bash
+    dotnet VpnHoodServer.dll start
+    ```
+
+    Or use the native executable if included:
+
+    ```bash
+    VpnHoodServer.exe start
+    ```
+
+    The server creates a `storage/` directory in the current working directory and writes its state there.
+  </Step>
+</Steps>
+
+  </Tab>
+  <Tab title="Linux">
+
+**Requirements:** A 64-bit Linux distribution. .NET runtime is bundled.
+
+<Steps>
+  <Step title="Download the release archive">
+    Download `VpnHoodServer-linux-x64.zip` from the [GitHub releases page](https://github.com/vpnhood/VpnHood/releases/latest).
+  </Step>
+  <Step title="Extract and make executable">
+    ```bash
+    unzip VpnHoodServer-linux-x64.zip -d /opt/VpnHoodServer
+    chmod +x /opt/VpnHoodServer/VpnHoodServer
+    ```
+  </Step>
+  <Step title="Start the server">
+    ```bash
+    cd /opt/VpnHoodServer
+    ./VpnHoodServer start
+    ```
+
+    Or via `dotnet`:
+
+    ```bash
+    dotnet VpnHoodServer.dll start
+    ```
+
+    The server creates a `storage/` subdirectory next to the binary and persists all state there.
+  </Step>
+  <Step title="(Optional) Run as a systemd service">
+    Create a unit file at `/etc/systemd/system/vpnhoodserver.service`:
+
+    ```ini
+    [Unit]
+    Description=VpnHood Server
+    After=network.target
+
+    [Service]
+    WorkingDirectory=/opt/VpnHoodServer
+    ExecStart=/opt/VpnHoodServer/VpnHoodServer start
+    Restart=on-failure
+    User=vpnhood
+
+    [Install]
+    WantedBy=multi-user.target
+    ```
+
+    Then enable and start the service:
+
+    ```bash
+    sudo systemctl daemon-reload
+    sudo systemctl enable vpnhoodserver
+    sudo systemctl start vpnhoodserver
+    ```
+  </Step>
+</Steps>
+
+  </Tab>
+</Tabs>
+
+## Option 2: NuGet packages
+
+Use this approach when you want to embed VpnHood into your own .NET host application.
+
+Add one of the following packages:
+
+| Package | Description |
+|---|---|
+| `VpnHood.App.Server` | Full server application with FileAccessManager and CLI |
+| `VpnHood.Core.Server` | Core server engine only — bring your own access manager |
+
+```bash
+dotnet add package VpnHood.App.Server
+```
+
+Then instantiate `ServerApp` and call `Start`:
+
+```csharp
+using VpnHood.App.Server;
+
+using var app = new ServerApp();
+await app.Start(args, CancellationToken.None);
+```
+
+`ServerApp` reads `appsettings.json` from the storage folder, selects the appropriate access manager, and starts the `VpnHoodServer` engine.
+
+## Available CLI commands
+
+When using the pre-built binary (or the `VpnHood.App.Server` NuGet package), the following top-level commands are available:
+
+| Command | Description |
+|---|---|
+| `start` | Start the server (default when no command is given) |
+| `stop` | Signal all server instances in the current folder to stop |
+| `gen` | Generate a new access token (only available with FileAccessManager) |
+| `print <tokenId>` | Print an existing token and its access key |
+| `--version` | Print the server version and exit |
+
+```bash
+# Start the server
+dotnet VpnHoodServer.dll start
+
+# Generate a new access token
+dotnet VpnHoodServer.dll gen
+
+# Show help for the gen command
+dotnet VpnHoodServer.dll gen --help
+
+# Stop a running server instance
+dotnet VpnHoodServer.dll stop
+```
+
+## Configuration file lookup order
+
+On startup the server looks for `appsettings.json` in this order:
+
+1. `storage/appsettings.debug.json` (development override)
+2. `storage/appsettings.json`
+3. The application folder (next to the binary)
+
+If no file is found, built-in defaults are used. See [Configuration](/server/configuration) for all available options.

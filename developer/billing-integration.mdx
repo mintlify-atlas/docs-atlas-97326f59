@@ -1,0 +1,268 @@
+---
+title: "Billing integration"
+description: "Implement subscription billing with the IAppBillingProvider interface"
+---
+
+VpnHood's AppLib layer includes a billing abstraction that lets you plug in any payment backend. The system is built around three interfaces that work together: `IAppAccountProvider`, `IAppAuthenticationProvider`, and `IAppBillingProvider`.
+
+---
+
+## Architecture overview
+
+```
+AppOptions.AccountProvider
+ └── IAppAccountProvider        top-level account service
+      ├── AuthenticationProvider (IAppAuthenticationProvider)
+      │    └── handles sign-in / sign-out
+      └── BillingProvider (IAppBillingProvider)
+           ├── GetSubscriptionPlans() → SubscriptionPlan[]
+           └── Purchase()            → order ID string
+```
+
+When a user initiates a purchase, VpnHoodApp:
+
+1. Calls `BillingProvider.GetSubscriptionPlans()` to display available plans.
+2. Calls `BillingProvider.Purchase()` when the user selects a plan.
+3. Calls `AccountProvider.GetAccessCode()` to retrieve the VPN access key for the purchased subscription.
+4. Imports the access key as a client profile so the user can connect immediately.
+
+---
+
+## IAppBillingProvider
+
+```csharp
+public interface IAppBillingProvider : IDisposable
+{
+    string ProviderName { get; }
+    Task<SubscriptionPlan[]> GetSubscriptionPlans(CancellationToken cancellationToken);
+
+    /// <returns>Provider Order Id</returns>
+    Task<string> Purchase(
+        IUiContext uiContext,
+        PurchaseParams purchaseParams,
+        CancellationToken cancellationToken);
+
+    BillingPurchaseState PurchaseState { get; }
+}
+```
+
+<ParamField path="ProviderName" type="string">
+  Human-readable name for the billing backend (e.g. `"GooglePlay"`). Used in logs and error messages.
+</ParamField>
+
+<ParamField path="GetSubscriptionPlans" type="Task<SubscriptionPlan[]>">
+  Fetches the list of available subscription plans from the payment provider. The UI displays these plans to the user.
+</ParamField>
+
+<ParamField path="Purchase" type="Task<string>">
+  Initiates the purchase flow for the selected plan.
+
+  - `uiContext` gives access to the foreground activity (Android) or window (Windows) to display the native purchase UI.
+  - `purchaseParams.PurchaseToken` is the opaque `PlanToken` string from the `SubscriptionPlan` the user selected.
+  - Returns the provider's order ID on success. This ID is forwarded to your account backend to verify and activate the subscription.
+</ParamField>
+
+<ParamField path="PurchaseState" type="BillingPurchaseState">
+  Tracks the current state of an in-progress purchase. Poll this to show loading indicators.
+</ParamField>
+
+---
+
+## SubscriptionPlan
+
+```csharp
+public class SubscriptionPlan
+{
+    public required double BasePrice { get; init; }
+    public required double CurrentPrice { get; init; }
+    public required string Period { get; init; }
+    public required string PlanToken { get; init; }
+    public required string CurrencySymbol { get; init; }
+    public required string CurrencyCode { get; init; }
+}
+```
+
+| Property | Description |
+|---|---|
+| `BasePrice` | The undiscounted price in major currency units (e.g. `9.99`). |
+| `CurrentPrice` | The effective price after any active promotion or trial phase. Equal to `BasePrice` when no discount applies. |
+| `Period` | ISO 8601 duration string for the billing cycle (e.g. `"P1M"` for monthly, `"P1Y"` for annual). |
+| `PlanToken` | Opaque string passed back to `Purchase`. May be a JSON-encoded provider-specific structure. |
+| `CurrencySymbol` | Display symbol (e.g. `"$"`, `"€"`). |
+| `CurrencyCode` | ISO 4217 currency code (e.g. `"USD"`, `"EUR"`). |
+
+---
+
+## PurchaseParams
+
+```csharp
+public record PurchaseParams
+{
+    public required string PurchaseToken { get; set; }
+}
+```
+
+`PurchaseToken` contains the `PlanToken` from the `SubscriptionPlan` selected by the user. Your billing provider decodes this to determine which product to purchase from the payment backend.
+
+---
+
+## BillingPurchaseState
+
+```csharp
+public enum BillingPurchaseState
+{
+    None       = 0,  // no purchase in progress
+    Started    = 1,  // purchase flow has been launched
+    Processing = 2   // payment is being processed by the provider
+}
+```
+
+Use `PurchaseState` to show or hide a loading indicator in your UI while the native payment sheet is active.
+
+---
+
+## IAppAccountProvider
+
+```csharp
+public interface IAppAccountProvider
+{
+    IAppAuthenticationProvider AuthenticationProvider { get; }
+    IAppBillingProvider? BillingProvider { get; }
+    Task<AppAccount?> GetAccount(CancellationToken cancellationToken);
+    Task<string[]> ListAccessKeys(string subscriptionId, CancellationToken cancellationToken);
+    Task<string> GetAccessCode(string subscriptionId, CancellationToken cancellationToken);
+}
+```
+
+<ParamField path="AuthenticationProvider" type="IAppAuthenticationProvider">
+  Handles sign-in and sign-out. Must always be present. `BillingProvider` is only used when the user is signed in.
+</ParamField>
+
+<ParamField path="BillingProvider" type="IAppBillingProvider?">
+  The billing implementation. Set to `null` if your app does not support in-app purchases (e.g. subscription codes distributed externally).
+</ParamField>
+
+<ParamField path="GetAccount" type="Task<AppAccount?>">
+  Returns the currently signed-in account, or `null` if the user is not signed in. Called on app start and after purchase to refresh the account state.
+</ParamField>
+
+<ParamField path="ListAccessKeys" type="Task<string[]>">
+  Lists the raw VPN access keys (`vh://...`) associated with a subscription ID. Used to import all keys for a purchased subscription.
+</ParamField>
+
+<ParamField path="GetAccessCode" type="Task<string>">
+  Returns a single access code (typically the primary key) for the given subscription ID. Called after a successful purchase to activate the VPN profile.
+</ParamField>
+
+---
+
+## IAppAuthenticationProvider
+
+```csharp
+public interface IAppAuthenticationProvider : IDisposable
+{
+    bool IsSignInWithGoogleSupported { get; }
+    string? UserId { get; }
+    HttpClient HttpClient { get; }
+    Task SignInWithGoogle(IUiContext uiContext, CancellationToken cancellationToken);
+    Task SignOut(IUiContext uiContext, CancellationToken cancellationToken);
+}
+```
+
+`HttpClient` is an authenticated HTTP client pre-configured with the bearer token for the signed-in user. Use it inside `IAppAccountProvider` methods to call your backend API.
+
+---
+
+## Built-in: Google Play billing
+
+The `VpnHood.AppLib.Android.GooglePlay` package provides `GooglePlayBillingProvider`, a complete implementation of `IAppBillingProvider` backed by the Google Play Billing Library.
+
+```xml
+<!-- MyVpnApp.Android.csproj -->
+<PackageReference Include="VpnHood.AppLib.Android.GooglePlay" Version="*" />
+```
+
+```csharp
+using VpnHood.AppLib.Droid.GooglePlay;
+
+var billingProvider = new GooglePlayBillingProvider(
+    authenticationProvider: myAuthProvider,
+    productIds: ["premium_monthly", "premium_annual"]);
+```
+
+`GooglePlayBillingProvider`:
+
+- Connects to Google Play Billing on first use.
+- Queries product details and maps them to `SubscriptionPlan` objects, choosing the lowest-price offer when multiple offers exist.
+- Launches the native Google Play purchase sheet via `BillingClient.LaunchBillingFlow`.
+- Returns the Google Play `orderId` on success, which your backend can use to verify the purchase with the Google Play Developer API.
+
+---
+
+## Registering the account provider in AppOptions
+
+```csharp
+var appOptions = new AppOptions("com.example.myvpn", "MyVpn", isDebugMode: false) {
+    AccountProvider = new MyAccountProvider(
+        authProvider: new GooglePlayAuthenticationProvider(context),
+        billingProvider: new GooglePlayBillingProvider(authProvider, productIds)
+    )
+};
+
+VpnHoodApp.Init(device, appOptions);
+```
+
+Once `AccountProvider` is set, VpnHoodApp automatically:
+
+- Shows a sign-in prompt when the user taps **Get Premium**.
+- Calls `GetSubscriptionPlans()` to populate the plan picker.
+- Calls `Purchase()` when the user confirms, then `GetAccessCode()` to activate the VPN.
+- Refreshes the account state on subsequent app launches.
+
+---
+
+## Implementing a custom billing provider
+
+```csharp
+public class MyBillingProvider : IAppBillingProvider
+{
+    public string ProviderName => "MyPaymentGateway";
+    public BillingPurchaseState PurchaseState { get; private set; }
+
+    public async Task<SubscriptionPlan[]> GetSubscriptionPlans(CancellationToken ct)
+    {
+        // Fetch plans from your API
+        return [
+            new SubscriptionPlan {
+                PlanToken      = "plan-monthly-usd",
+                BasePrice      = 4.99,
+                CurrentPrice   = 4.99,
+                Period         = "P1M",
+                CurrencyCode   = "USD",
+                CurrencySymbol = "$"
+            }
+        ];
+    }
+
+    public async Task<string> Purchase(
+        IUiContext uiContext,
+        PurchaseParams purchaseParams,
+        CancellationToken ct)
+    {
+        PurchaseState = BillingPurchaseState.Started;
+        try {
+            // Show your payment UI
+            // Return the provider order ID on success
+            var orderId = await MyPaymentGateway.Checkout(purchaseParams.PurchaseToken, ct);
+            return orderId;
+        }
+        finally {
+            PurchaseState = BillingPurchaseState.None;
+        }
+    }
+
+    public void Dispose() { }
+}
+```
+
+See [Billing API reference](/api/billing) for the REST endpoints your account backend must expose.

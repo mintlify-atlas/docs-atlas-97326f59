@@ -1,97 +1,82 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "VpnHood Documentation"
+description: "Build undetectable, cross-platform VPN applications with the open-source VpnHood engine for .NET"
 ---
 
-## Setting up
+VpnHood is an open-source VPN engine built entirely in C#/.NET that lets developers create fast, undetectable VPN clients and servers. It bypasses deep packet inspection (DPI) and advanced firewalls by using cloaked tunneling protocols — distributed as modular NuGet packages for easy integration.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get a VPN server and client running in minutes with NuGet packages
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="How It Works" icon="diagram-project" href="/how-it-works">
+    Understand the tunneling architecture and DPI bypass techniques
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Client Guide" icon="laptop" href="/client/overview">
+    Configure the VPN client with split tunneling, protocols, and more
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Server Guide" icon="server" href="/server/overview">
+    Deploy and configure a VpnHood server with file or HTTP access management
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why VpnHood?
 
-Everything you need to create world-class documentation.
+VpnHood was designed from the ground up to be undetectable by network inspection systems. Unlike traditional VPN solutions, it uses innovative protocol techniques that make VPN traffic appear as regular HTTPS traffic.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="Undetectable" icon="shield">
+    Bypasses deep packet inspection and advanced firewalls using cloaked tunneling
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Cross-Platform" icon="globe">
+    Supports Windows, Linux, and Android — with iOS support in development
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Open Source" icon="code-branch">
+    LGPL-licensed with full source code available on GitHub
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Modular NuGet" icon="cube">
+    Distributed as composable NuGet packages — use only what you need
   </Card>
-</Columns>
+  <Card title="Multi-Protocol" icon="network-wired">
+    TCP, UDP, QUIC, and Cloaked protocol combinations
+  </Card>
+  <Card title="Developer Friendly" icon="wrench">
+    Embed the engine in your own app with MAUI support and extensible interfaces
+  </Card>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install NuGet packages">
+    Add VpnHood client and server NuGet packages to your .NET project
+  </Step>
+  <Step title="Create an access token">
+    Generate a server access token using the FileAccessManager or your own HTTP access manager
+  </Step>
+  <Step title="Start the server">
+    Launch the VpnHood server — no root privileges or network configuration required
+  </Step>
+  <Step title="Connect the client">
+    Initialize `VpnHoodClient` with your access key and establish a VPN connection
+  </Step>
+</Steps>
+
+## For developers
+
+VpnHood is designed to be embedded in your own applications. The modular architecture allows you to customize every aspect:
+
+<CardGroup cols={2}>
+  <Card title="Embed the Client" icon="plug" href="/developer/embedding-client">
+    Integrate `VpnHoodClient` or `VpnHoodApp` into your .NET or MAUI application
+  </Card>
+  <Card title="Custom Access Manager" icon="key" href="/developer/custom-access-manager">
+    Implement `IAccessManager` to build your own user and session management
+  </Card>
+  <Card title="Ads Integration" icon="rectangle-ad" href="/developer/ads-integration">
+    Integrate AdMob, InMobi, or Chartboost using the `IAppAdProvider` interface
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Explore the REST API exposed by the VpnHood app for UI integrations
+  </Card>
+</CardGroup>

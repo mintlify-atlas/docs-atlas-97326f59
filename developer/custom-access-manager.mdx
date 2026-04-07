@@ -1,0 +1,295 @@
+---
+title: "Custom access manager"
+description: "Implement IAccessManager to build your own user and session management system"
+---
+
+The access manager is the component on the server side that decides who may connect, how much bandwidth they may consume, and when a session must end. VpnHood ships with a `FileAccessManager` that stores tokens and sessions in JSON files on disk. For production deployments you will almost always want to replace it with a custom implementation that talks to your own database or API.
+
+## When to use a custom access manager
+
+| Scenario | Recommended approach |
+|---|---|
+| Evaluating VpnHood or running a private server for a small team | Built-in `FileAccessManager` |
+| Selling access tokens or managing subscriptions | Custom `IAccessManager` or `HttpAccessManager` |
+| Multi-server farm with centralized user management | `HttpAccessManager` pointing at your REST service |
+| Custom quota, expiry, or per-user bandwidth rules | Custom `IAccessManager` implementation |
+
+See [Access manager](/server/access-manager) for an overview of the built-in options.
+
+---
+
+## The IAccessManager interface
+
+Every access manager must implement this interface:
+
+```csharp
+public interface IAccessManager : IDisposable
+{
+    bool IsMaintenanceMode { get; }
+
+    Task<SessionResponseEx> Session_Create(
+        SessionRequestEx sessionRequestEx,
+        CancellationToken cancellationToken);
+
+    Task<SessionResponseEx> Session_Get(
+        ulong sessionId,
+        IPEndPoint hostEndPoint,
+        IPAddress? clientIp,
+        CancellationToken cancellationToken);
+
+    Task<SessionResponseEx[]> Session_GetAll(
+        CancellationToken cancellationToken);
+
+    Task<SessionResponse> Session_AddUsage(
+        ulong sessionId,
+        Traffic traffic,
+        string? adData,
+        CancellationToken cancellationToken);
+
+    Task<Dictionary<ulong, SessionResponse>> Session_AddUsages(
+        SessionUsage[] sessionUsages,
+        CancellationToken cancellationToken);
+
+    Task<SessionResponse> Session_Close(
+        ulong sessionId,
+        Traffic traffic,
+        CancellationToken cancellationToken);
+
+    Task<ServerCommand> Server_UpdateStatus(
+        ServerStatus serverStatus,
+        CancellationToken cancellationToken);
+
+    Task<ServerConfig> Server_Configure(
+        ServerInfo serverInfo,
+        CancellationToken cancellationToken);
+
+    Task<string> Acme_GetHttp01KeyAuthorization(
+        string token,
+        CancellationToken cancellationToken);
+}
+```
+
+---
+
+## Method reference
+
+<AccordionGroup>
+  <Accordion title="Session_Create — client connects">
+    Called when a client presents an access key and requests a new VPN session.
+
+    **Parameters**
+
+    <ParamField path="sessionRequestEx" type="SessionRequestEx">
+      Contains the encrypted token, client version, client ID, IP address, and requested plan ID.
+    </ParamField>
+
+    **Returns** `SessionResponseEx`
+
+    Populate the response to grant or deny the session:
+    - Set `ErrorCode = SessionErrorCode.Ok` to allow the connection.
+    - Set an error code such as `AccessExpired`, `TrafficOverflow`, or `AccessLocked` to reject it.
+    - Include `AccessUsage` (bytes sent/received, expiry date) so the client can display usage to the user.
+
+    This is the right place to look up the token in your database, verify the subscription status, and record the new session.
+  </Accordion>
+  <Accordion title="Session_Get — verify an existing session">
+    Called periodically by the server to confirm a session is still valid (e.g. after a server restart or reconnect attempt).
+
+    <ParamField path="sessionId" type="ulong">
+      The session ID originally issued by `Session_Create`.
+    </ParamField>
+    <ParamField path="hostEndPoint" type="IPEndPoint">
+      The server endpoint that received the request.
+    </ParamField>
+    <ParamField path="clientIp" type="IPAddress?">
+      The client's observed IP address. May be `null` if not available.
+    </ParamField>
+
+    **Returns** `SessionResponseEx` — same structure as `Session_Create`. Return an error code to force the client to disconnect.
+  </Accordion>
+  <Accordion title="Session_GetAll — list active sessions">
+    Returns all known active sessions. The server uses this to synchronize its in-memory state after a restart.
+
+    **Returns** `SessionResponseEx[]` — one entry per active session.
+  </Accordion>
+  <Accordion title="Session_AddUsage — report bandwidth">
+    Called at regular intervals to report how much traffic a session has transferred since the last report.
+
+    <ParamField path="sessionId" type="ulong">
+      The session to update.
+    </ParamField>
+    <ParamField path="traffic" type="Traffic">
+      Bytes sent and received since the last report (delta, not cumulative).
+    </ParamField>
+    <ParamField path="adData" type="string?">
+      Server-side verification data from a rewarded ad, if the client watched one. Use this to extend the session.
+    </ParamField>
+
+    **Returns** `SessionResponse` — return an error code to cut off the session mid-stream (e.g. when a quota is exceeded).
+  </Accordion>
+  <Accordion title="Session_AddUsages — batch usage reporting">
+    Batch variant of `Session_AddUsage`. Called when the server accumulates usage across multiple sessions before flushing.
+
+    <ParamField path="sessionUsages" type="SessionUsage[]">
+      Array of `(sessionId, traffic, adData)` tuples.
+    </ParamField>
+
+    **Returns** `Dictionary<ulong, SessionResponse>` — keyed by session ID. Sessions absent from the dictionary are assumed to be `Ok`.
+  </Accordion>
+  <Accordion title="Session_Close — session ended">
+    Called when a client disconnects cleanly. Use this to finalize usage accounting.
+
+    <ParamField path="sessionId" type="ulong">
+      The session that ended.
+    </ParamField>
+    <ParamField path="traffic" type="Traffic">
+      Final traffic delta since the last `Session_AddUsage` call.
+    </ParamField>
+
+    **Returns** `SessionResponse`.
+  </Accordion>
+  <Accordion title="Server_Configure — initial server setup">
+    Called once when the VpnHood server process starts. Use it to push configuration such as which ports to listen on and which certificates to use.
+
+    <ParamField path="serverInfo" type="ServerInfo">
+      Contains the server's public key, version, and network interfaces.
+    </ParamField>
+
+    **Returns** `ServerConfig` — populate `TcpEndPoints`, `UdpEndPoints`, and the TLS certificate.
+  </Accordion>
+  <Accordion title="Server_UpdateStatus — server heartbeat">
+    Called at regular intervals by the server to report its health.
+
+    <ParamField path="serverStatus" type="ServerStatus">
+      CPU load, active session count, available memory, and traffic stats.
+    </ParamField>
+
+    **Returns** `ServerCommand` — you can use this to send commands back to the server, such as instructing it to restart.
+  </Accordion>
+  <Accordion title="Acme_GetHttp01KeyAuthorization — Let's Encrypt">
+    Called during ACME HTTP-01 certificate issuance. Your implementation should return the key authorization string for the given challenge token, or delegate to a shared ACME coordinator.
+
+    <ParamField path="token" type="string">
+      The ACME challenge token.
+    </ParamField>
+
+    **Returns** `string` — the HTTP-01 key authorization value.
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+When `IsMaintenanceMode` returns `true`, the server rejects all new session requests with a `Maintenance` error code and waits for the property to return `false` before accepting new connections again. Implement this to take the server offline for upgrades without killing existing sessions immediately.
+</Note>
+
+---
+
+## Minimal implementation skeleton
+
+```csharp
+using System.Net;
+using VpnHood.Core.Common.Messaging;
+using VpnHood.Core.Server.Access.Configurations;
+using VpnHood.Core.Server.Access.Managers;
+using VpnHood.Core.Server.Access.Messaging;
+
+public class MyAccessManager : IAccessManager
+{
+    public bool IsMaintenanceMode => false;
+
+    public Task<SessionResponseEx> Session_Create(
+        SessionRequestEx request,
+        CancellationToken ct)
+    {
+        // Look up the token in your database
+        // var user = await _db.FindUserByTokenAsync(request.TokenId);
+
+        // Grant or deny
+        return Task.FromResult(new SessionResponseEx {
+            ErrorCode   = SessionErrorCode.Ok,
+            SessionId   = GenerateSessionId(),
+            SessionKey  = GenerateSessionKey(),
+            AccessUsage = new AccessUsage {
+                ExpirationTime = DateTime.UtcNow.AddDays(30),
+                MaxTrafficInBytes  = 10L * 1024 * 1024 * 1024, // 10 GB
+                SentTrafficInBytes = 0,
+                ReceivedTrafficInBytes = 0
+            }
+        });
+    }
+
+    public Task<SessionResponseEx> Session_Get(
+        ulong sessionId, IPEndPoint host, IPAddress? clientIp, CancellationToken ct)
+    {
+        // Return Ok if session is still valid, or an error code to force disconnect
+        return Task.FromResult(new SessionResponseEx { ErrorCode = SessionErrorCode.Ok });
+    }
+
+    public Task<SessionResponseEx[]> Session_GetAll(CancellationToken ct)
+        => Task.FromResult(Array.Empty<SessionResponseEx>());
+
+    public Task<SessionResponse> Session_AddUsage(
+        ulong sessionId, Traffic traffic, string? adData, CancellationToken ct)
+    {
+        // Update usage in your database
+        // await _db.AddUsageAsync(sessionId, traffic.Sent, traffic.Received);
+        return Task.FromResult(new SessionResponse { ErrorCode = SessionErrorCode.Ok });
+    }
+
+    public Task<Dictionary<ulong, SessionResponse>> Session_AddUsages(
+        SessionUsage[] usages, CancellationToken ct)
+    {
+        // Process in batch
+        return Task.FromResult(new Dictionary<ulong, SessionResponse>());
+    }
+
+    public Task<SessionResponse> Session_Close(
+        ulong sessionId, Traffic traffic, CancellationToken ct)
+        => Task.FromResult(new SessionResponse { ErrorCode = SessionErrorCode.Ok });
+
+    public Task<ServerCommand> Server_UpdateStatus(ServerStatus status, CancellationToken ct)
+        => Task.FromResult(new ServerCommand());
+
+    public Task<ServerConfig> Server_Configure(ServerInfo info, CancellationToken ct)
+    {
+        return Task.FromResult(new ServerConfig {
+            // Populate TLS certificates, listen endpoints, etc.
+        });
+    }
+
+    public Task<string> Acme_GetHttp01KeyAuthorization(string token, CancellationToken ct)
+        => throw new NotImplementedException();
+
+    public void Dispose() { }
+}
+```
+
+---
+
+## Delegating to a REST service with HttpAccessManager
+
+For multi-server farms, the recommended pattern is to run a central API service and point each VpnHood server at it using the built-in `HttpAccessManager`.
+
+```json
+// appsettings.json on each VpnHood server
+{
+  "HttpAccessManager": {
+    "BaseUrl": "https://access.example.com/api/access/",
+    "Authorization": "Bearer <your-secret-token>"
+  }
+}
+```
+
+Your REST service must implement the same method surface as `IAccessManager`. The `HttpAccessManager` translates each interface call to an HTTP request against the configured `BaseUrl`:
+
+| Method | HTTP call |
+|---|---|
+| `Session_Create` | `POST /api/access/sessions` |
+| `Session_Get` | `GET /api/access/sessions/{id}` |
+| `Session_AddUsage` | `POST /api/access/sessions/{id}/usage` |
+| `Session_AddUsages` | `POST /api/access/sessions/usages` |
+| `Session_Close` | `DELETE /api/access/sessions/{id}` |
+| `Server_Configure` | `POST /api/access/server/configure` |
+| `Server_UpdateStatus` | `POST /api/access/server/status` |
+| `Acme_GetHttp01KeyAuthorization` | `GET /api/access/acme/{token}` |
+
+This architecture allows you to scale out VPN servers independently while keeping all business logic in a single service that you control.

@@ -1,0 +1,241 @@
+---
+title: "Client Profiles API"
+description: "Manage VPN server profiles via the /api/client-profiles endpoints"
+---
+
+Client profiles store the connection details for a VPN server — the access token, selected location, display name, and custom settings. The `/api/client-profiles` endpoints let you add profiles from access keys, inspect them, update their configuration, and delete them.
+
+---
+
+## Access Key Format
+
+Access keys use the `vh://` URI scheme and encode the server token in base64url. A key looks like:
+
+```
+vh://eyJ...base64url-encoded-token...
+```
+
+You obtain access keys from a VpnHood server administrator, from the built-in account system (`GET /api/account/subscriptions/{subscriptionId}/access-keys`), or by scanning a QR code.
+
+---
+
+## PUT /api/client-profiles/access-keys
+
+Add a new client profile by supplying an access key. If a profile for the same token already exists, it is updated rather than duplicated.
+
+<ParamField query="accessKey" type="string" required>
+  The `vh://` access key string to import.
+</ParamField>
+
+**Response:** `ClientProfileInfo`
+
+```bash
+curl -X PUT "http://localhost:9090/api/client-profiles/access-keys?accessKey=vh://eyJ..." \
+  -H "Content-Type: application/json"
+```
+
+Example response:
+
+```json
+{
+  "ClientProfileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "ClientProfileName": "My VPN Server",
+  "TokenId": "abc123",
+  "SupportId": "support-id-string",
+  "IsPremium": false,
+  "IsPremiumLocationSelected": false,
+  "IsBuiltIn": false,
+  "IsValidHostName": true,
+  "HostNames": ["vpn.example.com"],
+  "LocationInfos": [...],
+  "CanGoPremium": false,
+  "CanTryPremium": false
+}
+```
+
+---
+
+## GET /api/client-profiles/{clientProfileId}
+
+Retrieve a single client profile by its ID.
+
+<ParamField path="clientProfileId" type="string (UUID)" required>
+  The unique identifier of the client profile.
+</ParamField>
+
+**Response:** `ClientProfileInfo`
+
+```bash
+curl -X GET "http://localhost:9090/api/client-profiles/a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+```
+
+---
+
+## GET /api/client-profiles/{clientProfileId}/access-code
+
+Retrieve the access code associated with a profile. Access codes are used to unlock premium server locations.
+
+<ParamField path="clientProfileId" type="string (UUID)" required>
+  The unique identifier of the client profile.
+</ParamField>
+
+**Response:** `string` — the access code value
+
+```bash
+curl -X GET "http://localhost:9090/api/client-profiles/a1b2c3d4-e5f6-7890-abcd-ef1234567890/access-code"
+```
+
+---
+
+## PATCH /api/client-profiles/{clientProfileId}
+
+Partially update a client profile. Each field uses a `Patch<T>` wrapper — only include fields you want to change.
+
+<ParamField path="clientProfileId" type="string (UUID)" required>
+  The unique identifier of the client profile to update.
+</ParamField>
+
+**Request body:** `ClientProfileUpdateParams`
+
+<ParamField body="ClientProfileName" type="Patch&lt;string&gt;">
+  Override the display name. Set `Value` to `null` to revert to the token's name.
+</ParamField>
+
+<ParamField body="IsFavorite" type="Patch&lt;boolean&gt;">
+  Mark or unmark this profile as a favorite for sorting purposes.
+</ParamField>
+
+<ParamField body="SelectedLocation" type="Patch&lt;string&gt;">
+  The location code to use when connecting (e.g., `"US"`, `"DE/Berlin"`). Set to `null` for auto-select.
+</ParamField>
+
+<ParamField body="IsPremiumLocationSelected" type="Patch&lt;boolean&gt;">
+  Whether a premium location is selected.
+</ParamField>
+
+<ParamField body="AccessCode" type="Patch&lt;string&gt;">
+  A code to unlock premium features for this profile.
+</ParamField>
+
+<ParamField body="IsAccessCodeFromAccount" type="Patch&lt;boolean&gt;">
+  Whether the access code was obtained from the linked account.
+</ParamField>
+
+<ParamField body="CustomData" type="Patch&lt;string&gt;">
+  Arbitrary string data associated with the profile. Useful for custom UI metadata.
+</ParamField>
+
+<ParamField body="CustomServerEndpoints" type="Patch&lt;string[]&gt;">
+  Override the server endpoints for this profile (e.g., `["1.2.3.4:443"]`). Set to `null` to use the token's defaults.
+</ParamField>
+
+**Response:** `ClientProfileInfo`
+
+```bash
+curl -X PATCH "http://localhost:9090/api/client-profiles/a1b2c3d4-e5f6-7890-abcd-ef1234567890" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ClientProfileName": { "Value": "Work VPN" },
+    "SelectedLocation": { "Value": "DE" }
+  }'
+```
+
+---
+
+## DELETE /api/client-profiles/{clientProfileId}
+
+Delete a client profile. Built-in profiles cannot be deleted.
+
+<ParamField path="clientProfileId" type="string (UUID)" required>
+  The unique identifier of the client profile to delete.
+</ParamField>
+
+**Response:** `204 No Content`
+
+```bash
+curl -X DELETE "http://localhost:9090/api/client-profiles/a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+```
+
+---
+
+## ClientProfileInfo Object
+
+<ResponseField name="ClientProfileId" type="string (UUID)">
+  Unique identifier for this profile, stable across sessions.
+</ResponseField>
+
+<ResponseField name="ClientProfileName" type="string">
+  Display name. Derived from the custom name, token name, or server hostname — in that priority order.
+</ResponseField>
+
+<ResponseField name="TokenId" type="string">
+  Identifier for the server token this profile is based on.
+</ResponseField>
+
+<ResponseField name="SupportId" type="string | null">
+  Optional support identifier provided by the server operator.
+</ResponseField>
+
+<ResponseField name="IsPremium" type="boolean">
+  Whether this profile grants access to premium features.
+</ResponseField>
+
+<ResponseField name="IsPremiumLocationSelected" type="boolean">
+  Whether the currently selected server location is a premium location.
+</ResponseField>
+
+<ResponseField name="CanGoPremium" type="boolean">
+  Whether the user can upgrade to premium (by code or purchase).
+</ResponseField>
+
+<ResponseField name="CanTryPremium" type="boolean">
+  Whether a free trial of premium is available.
+</ResponseField>
+
+<ResponseField name="IsBuiltIn" type="boolean">
+  `true` for profiles shipped with the app that cannot be deleted.
+</ResponseField>
+
+<ResponseField name="IsValidHostName" type="boolean">
+  Whether the server token uses a valid hostname (as opposed to a raw IP).
+</ResponseField>
+
+<ResponseField name="HostNames" type="string[]">
+  Redacted list of server hostnames or IP addresses.
+</ResponseField>
+
+<ResponseField name="AccessCode" type="string | null">
+  Redacted access code if one is configured.
+</ResponseField>
+
+<ResponseField name="IsAccessCodeFromAccount" type="boolean">
+  Whether the access code was sourced from the signed-in account.
+</ResponseField>
+
+<ResponseField name="CustomData" type="string | null">
+  Arbitrary metadata string.
+</ResponseField>
+
+<ResponseField name="CustomServerEndpoints" type="string[] | null">
+  Custom endpoint overrides in `IP:Port` format, or `null` for defaults.
+</ResponseField>
+
+<ResponseField name="LocationInfos" type="ClientServerLocationInfo[]">
+  Available server locations for this profile.
+
+  <Expandable title="ClientServerLocationInfo properties">
+    <ResponseField name="CountryCode" type="string">ISO 3166-1 alpha-2 country code.</ResponseField>
+    <ResponseField name="RegionName" type="string">Country or region display name.</ResponseField>
+    <ResponseField name="IsAuto" type="boolean">Whether this is the automatic location selection entry.</ResponseField>
+    <ResponseField name="IsPremium" type="boolean">Whether this location requires a premium subscription.</ResponseField>
+    <ResponseField name="IsNestedCountry" type="boolean">Whether this is a sub-region within a country.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="SelectedLocationInfo" type="ClientServerLocationInfo | null">
+  The currently active location, auto-resolved from `SelectedLocation`.
+</ResponseField>
+
+<ResponseField name="ClientPolicy" type="object | null">
+  Policy applicable to the current client country, if the server has configured country-specific policies.
+</ResponseField>

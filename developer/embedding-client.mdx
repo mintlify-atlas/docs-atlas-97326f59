@@ -1,0 +1,367 @@
+---
+title: "Embedding the client"
+description: "Integrate VpnHoodClient or VpnHoodApp into your .NET application"
+---
+
+VpnHood offers two integration levels depending on how much control you need over the VPN lifecycle and user experience. Choose the approach that fits your application architecture.
+
+<Tabs>
+  <Tab title="Low-level: VpnHoodClient">
+    `VpnHoodClient` lives in the `VpnHood.Core.Client` package. It gives you direct control over the tunnel, session, and packet routing — but you are responsible for providing a platform VPN adapter, socket factory, and managing state yourself.
+
+    Use this approach when you are building a custom VPN client with your own UI, or when you need to integrate VPN tunneling into an existing application without any of the AppLib opinions.
+  </Tab>
+  <Tab title="High-level: VpnHoodApp">
+    `VpnHoodApp` lives in `VpnHood.AppLib.App`. It wraps `VpnHoodClient` with account management, ad integration, client profile storage, diagnostics, an embedded web server, and culture support out of the box.
+
+    Use this approach when you want a batteries-included VPN application and are happy to use the AppLib service model.
+  </Tab>
+</Tabs>
+
+---
+
+## Low-level: VpnHoodClient
+
+### Constructor signature
+
+The `VpnHoodClient` constructor requires five arguments:
+
+```csharp
+public VpnHoodClient(
+    IVpnAdapter vpnAdapter,
+    ISocketFactory socketFactory,
+    NetFilter? netFilter,
+    string? storageFolder,
+    ITracker? tracker,
+    ClientOptions options)
+```
+
+| Parameter | Description |
+|---|---|
+| `vpnAdapter` | Platform-specific adapter that reads/writes raw packets (see [VPN adapter](#vpn-adapters-by-platform)). |
+| `socketFactory` | Creates sockets that bypass the VPN tunnel for outbound server connections. |
+| `netFilter` | Optional IP and domain filter rules. Pass `null` to route all traffic. |
+| `storageFolder` | Directory for session state and logs. Defaults to a `vpn-service` folder next to the process executable. |
+| `tracker` | Optional analytics tracker (implements `ITracker`). |
+| `options` | `ClientOptions` instance with the access key, client ID, and tuning parameters. |
+
+### Minimal example
+
+```csharp
+using VpnHood.Core.Client;
+using VpnHood.Core.Client.Abstractions;
+
+// 1. Build options
+var clientOptions = new ClientOptions {
+    AccessKey = "vh://eyJ2...",   // your VpnHood access key
+    AppName   = "MyVpnApp",
+    ClientId  = Guid.NewGuid().ToString(),
+    ChannelProtocol = ChannelProtocol.Tcp
+};
+
+// 2. Create the platform adapter (see section below)
+IVpnAdapter vpnAdapter = CreatePlatformAdapter();
+
+// 3. Create the socket factory (platform-specific)
+ISocketFactory socketFactory = CreateSocketFactory();
+
+// 4. Instantiate the client
+var client = new VpnHoodClient(
+    vpnAdapter:    vpnAdapter,
+    socketFactory: socketFactory,
+    netFilter:     null,
+    storageFolder: null,
+    tracker:       null,
+    options:       clientOptions);
+
+// 5. Subscribe to state changes
+client.StateChanged += (sender, e) => {
+    Console.WriteLine($"VPN state: {client.State}");
+};
+
+// 6. Connect
+await client.Connect(cancellationToken);
+```
+
+### ClientOptions reference
+
+Key properties on `ClientOptions`:
+
+<AccordionGroup>
+  <Accordion title="Required properties">
+    <ParamField path="AccessKey" type="string" required>
+      The VpnHood access key (`vh://...` URI). Encodes the server list, secret, and token ID.
+    </ParamField>
+    <ParamField path="AppName" type="string" required>
+      Human-readable application name sent to the server during session creation.
+    </ParamField>
+    <ParamField path="ClientId" type="string" required>
+      Stable, unique identifier for this client installation. Persist across sessions.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Connection tuning">
+    <ParamField path="ChannelProtocol" type="ChannelProtocol">
+      Transport protocol for the data channel. `Tcp` (default) or `Udp`.
+    </ParamField>
+    <ParamField path="ConnectTimeout" type="TimeSpan">
+      TCP connection timeout. Default: 30 seconds.
+    </ParamField>
+    <ParamField path="SessionTimeout" type="TimeSpan">
+      Maximum session lifetime before the client re-authenticates. Default: 3 days.
+    </ParamField>
+    <ParamField path="UnstableTimeout" type="TimeSpan">
+      Duration of connectivity loss before the client transitions to `Unstable`. Default: 60 seconds.
+    </ParamField>
+    <ParamField path="MaxPacketChannelCount" type="int">
+      Number of parallel packet channels. Increase for higher throughput. Default: 4.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Traffic filtering">
+    <ParamField path="IncludeIpRangesByApp" type="IpRange[]">
+      IP ranges routed through the tunnel. Defaults to all addresses.
+    </ParamField>
+    <ParamField path="BlockIpRangesByApp" type="IpRange[]">
+      IP ranges blocked entirely (not tunneled, not bypassed). Defaults to empty.
+    </ParamField>
+    <ParamField path="IncludeLocalNetwork" type="bool">
+      When `true`, LAN traffic is also routed through the tunnel. Default: `false`.
+    </ParamField>
+    <ParamField path="ExcludeApps" type="string[]">
+      Package names of apps whose traffic should bypass the tunnel (Android only).
+    </ParamField>
+    <ParamField path="IncludeApps" type="string[]">
+      Package names of apps whose traffic should be exclusively tunneled (Android only).
+    </ParamField>
+    <ParamField path="DropUdp" type="bool">
+      Drop all UDP traffic instead of proxying it. Useful for restrictive environments.
+    </ParamField>
+    <ParamField path="DropQuic" type="bool">
+      Drop QUIC (UDP/443) traffic to force browsers to fall back to TCP.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Advanced">
+    <ParamField path="DnsServers" type="IPAddress[]">
+      Override the DNS servers advertised to the tunnel. Defaults to server-provided DNS.
+    </ParamField>
+    <ParamField path="ServerLocation" type="string">
+      Preferred server location hint (e.g. `"US/Virginia"`).
+    </ParamField>
+    <ParamField path="AllowAnonymousTracker" type="bool">
+      Allow anonymous usage telemetry. Default: `true`.
+    </ParamField>
+    <ParamField path="UseTcpProxy" type="bool">
+      Enable the TCP transparent proxy for protocols that do not work natively through the tunnel.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+See [Client configuration](/client/configuration) for the full options reference.
+
+---
+
+## VPN adapters by platform
+
+`IVpnAdapter` is the bridge between the VpnHood tunnel and the host OS network stack. Each platform has its own implementation:
+
+<Tabs>
+  <Tab title="Windows">
+    ```xml
+    <PackageReference Include="VpnHood.Core.VpnAdapters.WinDivert" Version="*" />
+    ```
+
+    ```csharp
+    using VpnHood.Core.VpnAdapters.WinDivert;
+
+    IVpnAdapter adapter = new WinDivertVpnAdapter(new WinDivertVpnAdapterSettings());
+    ```
+
+    WinDivert intercepts packets at the network driver level. Requires the WinDivert driver to be installed (bundled with the NuGet package). Your application must run with administrator privileges.
+  </Tab>
+  <Tab title="Linux">
+    ```xml
+    <PackageReference Include="VpnHood.Core.VpnAdapters.LinuxTun" Version="*" />
+    ```
+
+    ```csharp
+    using VpnHood.Core.VpnAdapters.LinuxTun;
+
+    IVpnAdapter adapter = new LinuxTunVpnAdapter(new LinuxVpnAdapterSettings());
+    ```
+
+    Creates a TUN interface. Requires `CAP_NET_ADMIN` capability or root. Works on standard Linux distributions and WSL2.
+  </Tab>
+  <Tab title="Android">
+    ```xml
+    <PackageReference Include="VpnHood.Core.VpnAdapters.AndroidTun" Version="*" />
+    ```
+
+    ```csharp
+    using VpnHood.Core.VpnAdapters.AndroidTun;
+
+    IVpnAdapter adapter = new AndroidVpnAdapter(vpnService, new AndroidVpnAdapterSettings());
+    ```
+
+    Wraps `Android.Net.VpnService`. Your app must declare the `BIND_VPN_SERVICE` permission and the user must grant VPN permission at runtime.
+  </Tab>
+</Tabs>
+
+The `IVpnAdapter` interface exposes:
+
+```csharp
+public interface IVpnAdapter : IPacketTransport
+{
+    event EventHandler? Disposed;
+    event EventHandler? PrimaryAdapterIpChanged;
+    bool IsStarted { get; }
+    bool IsNatSupported { get; }
+    bool CanProtectSocket { get; }
+    bool ProtectSocket(Socket socket);
+    bool ProtectSocket(Socket socket, IPAddress ipAddress);
+    Task Start(VpnAdapterOptions options, CancellationToken cancellationToken);
+    void Stop();
+    IPAddress? GetPrimaryAdapterAddress(IpVersion ipVersion);
+    bool IsIpVersionSupported(IpVersion ipVersion);
+}
+```
+
+---
+
+## Client state machine
+
+`VpnHoodClient.State` is a `ClientState` enum that progresses through these values:
+
+| State | Meaning |
+|---|---|
+| `None` | Initial state. Client has not started connecting. |
+| `Initializing` | Preparing internal components. |
+| `ValidatingProxies` | Checking configured proxy endpoints. |
+| `FindingReachableServer` | Probing server endpoints to find a reachable one. |
+| `FindingBestServer` | Benchmarking reachable endpoints to pick the best one. |
+| `Connecting` | Establishing the VPN session with the chosen server. |
+| `Connected` | Tunnel is active. Traffic is flowing. |
+| `Unstable` | Connectivity problems detected. Attempting to recover. |
+| `Waiting` | Paused waiting for an ad to be shown or another condition. |
+| `WaitingForAd` | Specifically waiting for a rewarded ad to complete. |
+| `Disconnecting` | Graceful shutdown in progress. |
+| `Disposed` | Client is disposed. No further state changes will be emitted. |
+
+Subscribe to `StateChanged` to react to transitions:
+
+```csharp
+client.StateChanged += (sender, e) => {
+    switch (client.State) {
+        case ClientState.Connected:
+            UpdateUi("Connected");
+            break;
+        case ClientState.Disposed:
+            UpdateUi("Disconnected");
+            CleanUp();
+            break;
+        case ClientState.Unstable:
+            UpdateUi("Connection unstable…");
+            break;
+    }
+};
+```
+
+<Note>
+After `Disposed`, no further `StateChanged` events are raised. Always clean up your subscriptions inside the `Disposed` handler or use `using`/`await using` on the client.
+</Note>
+
+---
+
+## High-level: VpnHoodApp
+
+`VpnHoodApp` is a singleton that manages the full application lifecycle: client profiles, ads, account state, diagnostics, and an optional embedded web server.
+
+### Initializing VpnHoodApp
+
+```csharp
+using VpnHood.AppLib;
+
+var device  = /* platform IDevice implementation */;
+var options = new AppOptions("com.example.myvpn", "MyVpn", isDebugMode: false) {
+    AccessKeys        = ["vh://eyJ2..."],   // built-in access keys
+    DeviceUiProvider  = new MyUiProvider(), // platform UI interactions
+    CultureProvider   = new MyCultureProvider(),
+    AdProviderItems   = [/* ad providers */],
+    AccountProvider   = new MyAccountProvider(),
+};
+
+VpnHoodApp.Init(device, options);
+var app = VpnHoodApp.Instance;
+```
+
+### AppOptions reference
+
+<AccordionGroup>
+  <Accordion title="Core options">
+    <ParamField path="AppId" type="string" required>
+      Reverse-DNS app identifier (e.g. `"com.example.myvpn"`). Set via the constructor.
+    </ParamField>
+    <ParamField path="StorageFolderPath" type="string">
+      Directory for profiles, state, and logs. Defaults to `LocalApplicationData/<storageFolderName>`.
+    </ParamField>
+    <ParamField path="AccessKeys" type="string[]">
+      Built-in access keys distributed with the app. These are imported as non-deletable client profiles.
+    </ParamField>
+    <ParamField path="IsDebugMode" type="bool">
+      Enables verbose logging and disables anonymous telemetry. Set via the constructor.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Providers">
+    <ParamField path="DeviceUiProvider" type="IDeviceUiProvider">
+      Platform callbacks for showing system dialogs (e.g. VPN permission prompt on Android).
+    </ParamField>
+    <ParamField path="CultureProvider" type="IAppCultureProvider">
+      Supplies the app's selected locale so the engine can use it for server hints and logging.
+    </ParamField>
+    <ParamField path="AccountProvider" type="IAppAccountProvider">
+      Enables user accounts, billing, and subscription management. See [Billing integration](/developer/billing-integration).
+    </ParamField>
+    <ParamField path="AdProviderItems" type="IReadOnlyList<AppAdProviderItem>">
+      List of ad provider items. See [Ads integration](/developer/ads-integration).
+    </ParamField>
+    <ParamField path="TrackerFactory" type="ITrackerFactory">
+      Custom analytics tracker factory. Defaults to the built-in GA4 tracker in release builds.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Timeouts">
+    <ParamField path="ConnectTimeout" type="TimeSpan">
+      Maximum time allowed for the full connect flow (including ad display). Default: 4 minutes.
+    </ParamField>
+    <ParamField path="SessionTimeout" type="TimeSpan">
+      Session lifetime. Default: 3 days.
+    </ParamField>
+    <ParamField path="UnstableTimeout" type="TimeSpan">
+      Time before an unstable connection is surfaced to the user. Default: 60 seconds.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Web UI">
+    <ParamField path="WebUiPort" type="int">
+      Port for the embedded web server. Required if you are using the WebServer package.
+    </ParamField>
+    <ParamField path="WebUiHostName" type="string">
+      Hostname the web server binds to. Defaults to `localhost`.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+### Connecting and disconnecting
+
+```csharp
+// Connect using the default client profile
+await VpnHoodApp.Instance.Connect();
+
+// Disconnect
+await VpnHoodApp.Instance.Disconnect();
+```
+
+React to connection state changes:
+
+```csharp
+VpnHoodApp.Instance.ConnectionStateChanged += (sender, e) => {
+    var state = VpnHoodApp.Instance.ConnectionState;
+    Console.WriteLine($"App connection state: {state}");
+};
+```

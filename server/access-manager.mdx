@@ -1,0 +1,175 @@
+---
+title: "Access manager"
+description: "Manage user access with FileAccessManager or a custom HTTP access manager."
+---
+
+The access manager is the component that decides who is allowed to connect, tracks usage, and vends session credentials. VpnHood Server delegates all of these decisions to an `IAccessManager` implementation, which makes the access layer fully replaceable.
+
+## The IAccessManager interface
+
+Every access manager — built-in or custom — implements the following interface:
+
+```csharp
+public interface IAccessManager : IDisposable
+{
+    bool IsMaintenanceMode { get; }
+
+    // Session lifecycle
+    Task<SessionResponseEx> Session_Create(SessionRequestEx sessionRequestEx, CancellationToken cancellationToken);
+    Task<SessionResponseEx> Session_Get(ulong sessionId, IPEndPoint hostEndPoint, IPAddress? clientIp, CancellationToken cancellationToken);
+    Task<SessionResponseEx[]> Session_GetAll(CancellationToken cancellationToken);
+    Task<SessionResponse> Session_AddUsage(ulong sessionId, Traffic traffic, string? adData, CancellationToken cancellationToken);
+    Task<Dictionary<ulong, SessionResponse>> Session_AddUsages(SessionUsage[] sessionUsages, CancellationToken cancellationToken);
+    Task<SessionResponse> Session_Close(ulong sessionId, Traffic traffic, CancellationToken cancellationToken);
+
+    // Server management
+    Task<ServerCommand> Server_UpdateStatus(ServerStatus serverStatus, CancellationToken cancellationToken);
+    Task<ServerConfig> Server_Configure(ServerInfo serverInfo, CancellationToken cancellationToken);
+
+    // ACME / TLS certificate challenges
+    Task<string> Acme_GetHttp01KeyAuthorization(string token, CancellationToken cancellationToken);
+}
+```
+
+| Method | Purpose |
+|---|---|
+| `Session_Create` | Called when a client presents an access key and requests a new VPN session. The access manager validates the token and returns session credentials or an error. |
+| `Session_Get` | Retrieve an existing session by ID — used during server restart to restore live sessions. |
+| `Session_GetAll` | Return all active sessions, used for status reporting and hot-restart persistence. |
+| `Session_AddUsage` | Report traffic consumed by a session. The access manager can close the session if a quota is exceeded. |
+| `Session_AddUsages` | Batch variant of `Session_AddUsage`. |
+| `Session_Close` | Signal that a session has ended. Final traffic totals are reported. |
+| `Server_UpdateStatus` | Periodic heartbeat from the server. The access manager can issue commands (e.g., restart). |
+| `Server_Configure` | Called on startup; the access manager returns the `ServerConfig` to apply. Allows centralised configuration. |
+| `Acme_GetHttp01KeyAuthorization` | Supply the ACME HTTP-01 challenge response for automated certificate issuance. |
+
+## Choosing an access manager
+
+<Tabs>
+  <Tab title="FileAccessManager">
+
+The `FileAccessManager` is the built-in, zero-dependency access manager. Tokens and sessions are stored as JSON files on disk under `storage/access/`. It is the default when no `HttpAccessManager` is configured in `appsettings.json`.
+
+**Best suited for:**
+- Single-server deployments
+- Personal or small-team VPN servers
+- Quick setup without external infrastructure
+
+### How it is selected
+
+Omit (or leave `null`) the `HttpAccessManager` field in `appsettings.json`. The server will automatically use `FileAccessManager` with default options:
+
+```json
+{
+  "FileAccessManager": {
+    "TcpEndPoints": ["0.0.0.0:443", "[::]:443"],
+    "PublicEndPoints": null,
+    "SslCertificatesPassword": null,
+    "ServerTokenUrls": [],
+    "ReplyAccessKey": true
+  }
+}
+```
+
+### FileAccessManagerOptions reference
+
+<ParamField path="TcpEndPoints" type="string[]" default='["0.0.0.0:443", "[::]:443"]'>
+  TCP endpoints the server advertises to clients in access tokens. Overrides `ServerConfig.TcpEndPoints` for the purposes of token generation.
+</ParamField>
+
+<ParamField path="PublicEndPoints" type="string[]">
+  The public-facing IP endpoints included in generated access tokens. If `null`, the server auto-discovers its public IP addresses and combines them with the port numbers from `TcpEndPoints`.
+</ParamField>
+
+<ParamField path="SslCertificatesPassword" type="string">
+  Password for the PFX certificate stored in `storage/access/certificates/default.pfx`. If the file does not exist, a self-signed certificate is created automatically. Leave `null` to use an empty password.
+</ParamField>
+
+<ParamField path="ServerTokenUrls" type="string[]" default="[]">
+  Array of URLs clients can poll to fetch an updated server token. Useful when the server IP changes. Clients store these URLs in the access key and use them as a fallback when direct connection fails.
+</ParamField>
+
+<ParamField path="ReplyAccessKey" type="boolean" default="true">
+  When `true`, the server embeds the current `ServerToken` in every session response so clients always have up-to-date endpoint information. Set to `false` if you distribute tokens exclusively via `ServerTokenUrls`.
+</ParamField>
+
+<ParamField path="UseExternalLocationService" type="boolean" default="true">
+  When `true`, the server queries an external IP geolocation service to populate location metadata in status reports.
+</ParamField>
+
+### Storage layout
+
+```
+storage/
+└── access/
+    ├── certificates/
+    │   └── default.pfx      # TLS certificate (auto-created if missing)
+    ├── sessions/             # Serialised session state for hot-restart
+    └── tokens/               # One JSON file per access token
+```
+
+### Certificate management
+
+On first start, if `storage/access/certificates/default.pfx` does not exist, the server generates a self-signed certificate and saves it there. To use your own certificate, copy a PFX file to that path and set `SslCertificatesPassword` accordingly.
+
+  </Tab>
+  <Tab title="HttpAccessManager">
+
+The `HttpAccessManager` forwards all `IAccessManager` calls to an external REST service over HTTP/HTTPS. The server acts purely as a VPN engine; your service controls access policy, user quotas, and billing.
+
+**Best suited for:**
+- Multi-server deployments sharing a central user database
+- SaaS VPN products with custom billing or subscription logic
+- Integration with existing identity or user management systems
+
+### How it is selected
+
+Set the `HttpAccessManager` field in `appsettings.json`:
+
+```json
+{
+  "HttpAccessManager": {
+    "BaseUrl": "https://your-access-server.example.com/api/",
+    "Authorization": "Bearer YOUR_SECRET_TOKEN"
+  }
+}
+```
+
+When `HttpAccessManager` is present, the server will not create any `FileAccessManager` — the two modes are mutually exclusive.
+
+### HttpAccessManagerOptions reference
+
+<ParamField path="BaseUrl" type="string" required>
+  The base URL of your access manager REST API. All `IAccessManager` method calls are mapped to HTTP endpoints relative to this URL.
+</ParamField>
+
+<ParamField path="Authorization" type="string" required>
+  The value sent in the `Authorization` HTTP header on every request to your API. Use a `Bearer` token or any scheme your server supports.
+</ParamField>
+
+### REST contract
+
+Your external service must expose HTTP endpoints that mirror the `IAccessManager` interface. The server calls these endpoints using the same method names in PascalCase as URL path segments. For example:
+
+| Interface method | HTTP endpoint (relative to BaseUrl) |
+|---|---|
+| `Session_Create` | `POST session/create` |
+| `Session_Get` | `GET session/get` |
+| `Session_AddUsage` | `POST session/addUsage` |
+| `Session_Close` | `POST session/close` |
+| `Server_UpdateStatus` | `POST server/updateStatus` |
+| `Server_Configure` | `POST server/configure` |
+| `Acme_GetHttp01KeyAuthorization` | `GET acme/getHttp01KeyAuthorization` |
+
+Request and response bodies use the same C# types from the `VpnHood.Core.Server.Access` namespace, serialised as JSON.
+
+<Note>
+  For implementing a custom access manager backend, refer to the source interfaces in `VpnHood.Core.Server.Access/Managers/IAccessManager.cs` and the messaging types in `VpnHood.Core.Common.Messaging`.
+</Note>
+
+  </Tab>
+</Tabs>
+
+## Maintenance mode
+
+When `IsMaintenanceMode` returns `true`, the server rejects new connections with a maintenance error code, while existing sessions continue until they are closed naturally. The `FileAccessManager` always returns `false` for this property; a custom `HttpAccessManager` can use it to signal planned downtime.

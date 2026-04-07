@@ -1,0 +1,95 @@
+---
+title: "Introduction"
+description: "VpnHood is an open-source, undetectable VPN engine for .NET developers"
+---
+
+VpnHood is an open-source VPN engine built entirely in C#/.NET that enables developers to embed fast, undetectable VPN capabilities directly into their own applications. It bypasses deep packet inspection (DPI) and advanced firewalls by cloaking tunnel traffic to look like standard HTTPS — and it ships as modular NuGet packages so you only take what you need.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get a server and client running in minutes
+  </Card>
+  <Card title="How It Works" icon="diagram-project" href="/how-it-works">
+    Architecture, tunneling layers, and DPI bypass techniques
+  </Card>
+  <Card title="Client guide" icon="laptop" href="/client/overview">
+    Configure split tunneling, protocols, and DNS
+  </Card>
+  <Card title="Server guide" icon="server" href="/server/overview">
+    Deploy and manage a VpnHood server
+  </Card>
+</CardGroup>
+
+## What is VpnHood?
+
+VpnHood was written from scratch to solve a specific problem: conventional VPN protocols (OpenVPN, WireGuard, IPSec) are trivially identified by deep packet inspection systems and blocked by advanced firewalls. VpnHood routes tunnel traffic through standard TLS on port 443, making it indistinguishable from ordinary HTTPS. The result is a VPN that works in restrictive network environments where traditional solutions fail.
+
+The project is licensed under the **LGPL**, meaning you can link it into your own commercial application without open-sourcing your proprietary code.
+
+## Client features
+
+- One-click connect with automatic server discovery
+- Fast, secure tunneling over multiple protocols (TCP, UDP, QUIC, Cloaked)
+- Undetectable on private IPs — traffic appears as normal HTTPS/TLS
+- Split tunneling by application and by country/IP range
+- Custom DNS server support
+- Full IPv4 and IPv6 support
+- Multi-language interface
+- Platforms: **Windows 10/11 x64**, **Android** (phone and TV), **Linux**
+
+## Server features
+
+- Zero network configuration required — works behind NAT and reserved proxies
+- No administrator or root privileges needed to run
+- Hot restart: active sessions persist across server restarts
+- Built-in user and token management via `FileAccessManager`
+- NetScan protector guards against port-scanning abuse
+- Extendable via a REST-based HTTP access manager interface
+- Platforms: **Windows 10/11/Server**, **Linux**
+
+## Developer features
+
+VpnHood is designed to be embedded. Every layer is a composable interface:
+
+- **LGPL open source** — full C#/.NET source on GitHub
+- **MAUI support** — build cross-platform VPN apps with .NET MAUI
+- **Ads integration** — AdMob, InMobi, and Chartboost interfaces built in
+- **Billing interface** — hook in your own subscription or payment system
+- **Extendable access management** — implement `IAccessManager` or use the built-in REST client
+- **Modular NuGet packages** — add only the components your app needs
+- **Simple Visual Studio build experience** — no special build tooling required
+
+## Supported platforms
+
+| Platform | Client | Server |
+|----------|--------|--------|
+| Windows 10/11 x64 | Yes | Yes |
+| Windows Server | — | Yes |
+| Linux | Yes | Yes |
+| Android (phone/TV) | Yes | — |
+| iOS | In development | — |
+
+## NuGet distribution
+
+VpnHood is distributed as a set of composable NuGet packages. The core packages are:
+
+- `VpnHood.Core.Client` — the VPN client engine
+- `VpnHood.Core.Server` — the VPN server engine
+- `VpnHood.App.Server` — the standalone server application host
+- Platform-specific adapters for Windows (WinDivert), Linux (TUN), and Android
+
+All packages are published to [nuget.org/profiles/VpnHood](https://www.nuget.org/profiles/VpnHood).
+
+## Security audit
+
+VpnHood underwent a comprehensive security audit conducted by the **Open Tech Fund**. The audit reviewed the tunneling implementation, access token handling, and cryptographic usage. The full report is publicly available.
+
+<Note>
+  The Open Tech Fund security audit examined VpnHood's protocol implementation, session management, and cryptographic design. Read the full report on the [Open Tech Fund website](https://www.opentech.fund/security-safety-audits/vpnhood-security-audit-results/).
+</Note>
+
+## Community and support
+
+- **Issues and feature requests**: [GitHub Issues](https://github.com/vpnhood/VpnHood/issues)
+- **Questions and discussions**: [GitHub Discussions](https://github.com/vpnhood/VpnHood/discussions)
+- **Stay updated**: [LinkedIn](https://www.linkedin.com/company/vpnhood)

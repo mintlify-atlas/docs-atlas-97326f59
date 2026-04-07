@@ -1,0 +1,103 @@
+---
+title: "Access Manager API Overview"
+description: "Implement a custom access manager REST service for VpnHood Server"
+---
+
+The **Access Manager API** is a REST interface that **you implement on your server**. The VpnHood server process calls your endpoints to authorize clients, report traffic usage, and fetch its own configuration.
+
+This is the opposite of the App REST API: instead of you calling VpnHood, VpnHood calls you.
+
+---
+
+## How It Works
+
+When a VPN client connects to a VpnHood server, the server needs to decide:
+
+- Is this client allowed to connect?
+- What are their bandwidth limits?
+- Where should sessions be redirected?
+
+The server delegates these decisions to your access manager by making HTTP calls to your service. You implement the business logic — user accounts, quotas, payment verification, geography rules — and respond to each request accordingly.
+
+```
+VPN Client ──────► VpnHood Server ──────► Your Access Manager
+                                          (implements this API)
+```
+
+---
+
+## Configuration
+
+Point the VpnHood server at your access manager in `appsettings.json`:
+
+```json
+{
+  "HttpAccessManager": {
+    "BaseUrl": "https://your-access-manager.example.com",
+    "Authorization": "Bearer your-secret-token"
+  }
+}
+```
+
+All requests from the VpnHood server to your endpoints include the configured `Authorization` header. Use this to verify that requests are genuine.
+
+<Note>
+The VpnHood server will use `BaseUrl` as the root for all access manager endpoint paths. Ensure your service is reachable from the server's network.
+</Note>
+
+---
+
+## Endpoint Groups
+
+Your access manager must implement two groups of endpoints:
+
+<CardGroup cols={2}>
+  <Card title="Session Endpoints" icon="link" href="/api/access-manager/sessions">
+    Handle session creation, authorization, usage reporting, and closure. Called for every client that connects or disconnects.
+  </Card>
+  <Card title="Server Endpoints" icon="gear" href="/api/access-manager/server">
+    Respond to server configuration requests and periodic status updates from the VpnHood server process.
+  </Card>
+</CardGroup>
+
+---
+
+## Request Flow
+
+### Client Connection
+
+1. VPN client sends a connection request to the VpnHood server.
+2. Server calls `POST /session` on your access manager with the client's token ID, IP address, and requested location.
+3. Your access manager validates the request and returns a `SessionResponseEx` with a session ID, session key, and access limits.
+4. The VpnHood server establishes the tunnel using the returned session key.
+
+### Ongoing Usage
+
+5. Periodically, the server reports bandwidth usage by calling `POST /session/{sessionId}/usage` or batching multiple sessions via `POST /session/usage`.
+6. Your access manager updates usage records and responds with `SessionResponse`, which can include updated limits or an error code to terminate the session.
+
+### Disconnection
+
+7. When the session ends, the server calls `DELETE /session/{sessionId}` with final traffic totals.
+
+### Server Lifecycle
+
+8. On startup (or restart), the server calls `PUT /server/configure` to receive its configuration (endpoints, session options, certificates).
+9. Periodically, the server calls `PUT /server/status` to report CPU, memory, and active session counts.
+
+---
+
+## Error Handling
+
+Your access manager should return standard HTTP status codes:
+
+| Code | Meaning |
+|------|---------|
+| `200` | Success |
+| `400` | Bad request (malformed payload) |
+| `401` | Unauthorized (invalid `Authorization` header) |
+| `403` | Forbidden (valid credentials but access denied) |
+| `404` | Not found (unknown session ID) |
+| `503` | Service unavailable (maintenance mode) |
+
+For session-level errors (e.g., quota exceeded, invalid token), return `200` with an appropriate `ErrorCode` in the `SessionResponse` body rather than an HTTP error status.

@@ -1,80 +1,157 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quick Start"
+description: "Get VpnHood server and client running in minutes"
 ---
 
-## Get started in three steps
+This guide walks you through installing a VpnHood server, generating an access token, and connecting a client — all using NuGet packages and the .NET CLI.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  The VpnHood server requires no root privileges and no special network configuration. It runs as an ordinary user process and works behind NAT and reverse proxies.
+</Note>
 
-### Step 1: Set up your local environment
+<Steps>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Step title="Install the server package">
 
-### Step 2: Deploy your changes
+The standalone server is distributed as the `VpnHood.App.Server` NuGet package. Add it to a new console project or install it as a .NET tool:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+```bash
+dotnet new console -n MyVpnServer
+cd MyVpnServer
+dotnet add package VpnHood.App.Server
+```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+Alternatively, download the pre-built binary from the [GitHub releases page](https://github.com/vpnhood/VpnHood/releases) for Windows or Linux.
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+</Step>
 
-### Step 3: Go live
+<Step title="Start the server">
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+Run the server with the `start` subcommand. If no tokens exist yet, the server logs a reminder to create one:
+
+```bash
+dotnet VpnHoodServer.dll start
+```
+
+The server binds to port 443 by default and auto-detects public IP addresses. No `appsettings.json` edits are required to get started.
+
+To stop a running server instance gracefully:
+
+```bash
+dotnet VpnHoodServer.dll stop
+```
+
+</Step>
+
+<Step title="Generate an access token">
+
+When using the built-in `FileAccessManager`, the server exposes a `gen` command to create access tokens. Run this in a second terminal while the server is stopped, or before the first start:
+
+```bash
+dotnet VpnHoodServer.dll gen
+```
+
+This prints a `vh://` access key to stdout. Copy it — you will use it in the client. The token encodes the server endpoint, a shared secret, and optional location metadata, all serialized as a Base64 JSON payload.
+
+To see all token management options:
+
+```bash
+dotnet VpnHoodServer.dll gen --help
+```
+
+<Info>
+  Access tokens are self-contained: the `vh://` URI includes everything a client needs to locate and authenticate with the server. No separate discovery or DNS record is required.
+</Info>
+
+</Step>
+
+<Step title="Install the client NuGet packages">
+
+In your client application, add the core client package and the appropriate platform adapter:
+
+```bash
+# Core client engine
+dotnet add package VpnHood.Core.Client
+
+# Choose the adapter for your platform:
+dotnet add package VpnHood.Core.VpnAdapters.WinDivert   # Windows
+dotnet add package VpnHood.Core.VpnAdapters.LinuxTun    # Linux
+dotnet add package VpnHood.Core.VpnAdapters.AndroidTun  # Android
+```
+
+For more detail on installation and platform requirements, see [Client Installation](/client/installation).
+
+</Step>
+
+<Step title="Connect with VpnHoodClient">
+
+Initialize `ClientOptions` with your access key and create a `VpnHoodClient`. The `IVpnAdapter` implementation varies by platform; the example below uses the Linux TUN adapter as an illustration.
+
+```csharp
+using VpnHood.Core.Client;
+using VpnHood.Core.Client.Abstractions;
+
+// Build options — AccessKey, AppName, and ClientId are required fields
+var clientOptions = new ClientOptions {
+    AccessKey = "vh://eyJ2...",        // paste the key from the gen command
+    AppName = "MyVpnApp",
+    ClientId = Guid.NewGuid().ToString()
+};
+
+// Create the platform-specific VPN adapter (varies by OS)
+IVpnAdapter vpnAdapter = CreatePlatformAdapter(); // WinDivertVpnAdapter, LinuxTunVpnAdapter, etc.
+
+// ISocketFactory provides low-level socket creation
+ISocketFactory socketFactory = CreateSocketFactory();
+
+// Construct and start the client
+var client = new VpnHoodClient(
+    vpnAdapter: vpnAdapter,
+    socketFactory: socketFactory,
+    netFilter: null,       // pass null to use defaults
+    storageFolder: null,   // defaults to ./vpn-service next to the executable
+    tracker: null,         // optional analytics tracker
+    options: clientOptions
+);
+
+await client.Connect(CancellationToken.None);
+```
+
+`VpnHoodClient` accepts `null` for `netFilter`, `storageFolder`, and `tracker` — sensible defaults are used automatically. The `storageFolder` defaults to a `vpn-service` directory beside your process executable.
+
+<Info>
+  The VPN adapter abstraction (`IVpnAdapter`) is what captures network packets and injects them into the tunnel. Each platform has its own implementation:
+  - **Windows**: `WinDivertVpnAdapter` (uses the WinDivert kernel driver, requires `WinDivertVpnAdapterSettings`)
+  - **Linux**: `LinuxTunVpnAdapter` (uses a TUN interface, requires `LinuxVpnAdapterSettings`)
+  - **Android**: `AndroidVpnAdapter` (wraps the Android VpnService API, requires `AndroidVpnAdapterSettings`)
+</Info>
+
+</Step>
+
+</Steps>
+
+## Additional options
+
+`ClientOptions` exposes many tuning parameters. These are the most commonly configured:
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `ChannelProtocol` | `Tcp` | Packet channel protocol: `Tcp`, `Udp`, or `Quic` |
+| `ConnectTimeout` | 30 s | How long to wait for a successful server handshake |
+| `SessionTimeout` | 3 days | Maximum lifetime of a VPN session |
+| `IncludeLocalNetwork` | `false` | Whether to route local network traffic through the tunnel |
+| `MaxPacketChannelCount` | 4 | Number of parallel packet channels to open |
+| `DnsServers` | `null` | Override DNS servers (uses server-provided defaults when `null`) |
+| `ExcludeApps` | `null` | App package names to exclude from the tunnel (split tunneling) |
+| `IncludeApps` | `null` | App package names to include in the tunnel exclusively |
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Client installation" icon="laptop" href="/client/installation">
+    Platform-specific setup for Windows, Linux, and Android
+  </Card>
+  <Card title="Server installation" icon="server" href="/server/installation">
+    Production deployment, systemd service, and configuration
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

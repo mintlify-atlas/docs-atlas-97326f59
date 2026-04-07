@@ -1,0 +1,149 @@
+---
+title: "Client Installation"
+description: "Install the VpnHood client NuGet packages for your target platform"
+---
+
+VpnHood is distributed as a set of modular NuGet packages. You only need to reference the packages that match your platform and the level of abstraction you want to work at.
+
+## Requirements
+
+- **.NET 8** or later (the VpnHood source itself targets net10.0; NuGet packages target the minimum supported version)
+- A platform-specific VPN adapter for the device where the VPN tunnel runs
+- On Windows with WinDivert: the WinDivert driver is bundled automatically
+
+## Core Client
+
+The `VpnHood.Core.Client` package contains `VpnHoodClient` and all tunneling logic. It has no platform-specific dependencies; you supply the adapter separately.
+
+<CodeGroup>
+```bash dotnet CLI
+dotnet add package VpnHood.Core.Client
+```
+
+```xml PackageReference
+<PackageReference Include="VpnHood.Core.Client" Version="*" />
+```
+</CodeGroup>
+
+## Platform Adapters
+
+Choose the adapter package for your target OS. Each package implements the `IVpnAdapter` interface and is passed to `VpnHoodClient` at construction time.
+
+<Tabs>
+  <Tab title="Windows">
+    VpnHood provides two Windows adapter implementations. WinDivert is the recommended choice for most Windows applications — it intercepts packets at the kernel level without requiring a virtual network adapter.
+
+    **WinDivert (recommended)**
+
+    <CodeGroup>
+    ```bash dotnet CLI
+    dotnet add package VpnHood.Core.VpnAdapters.WinDivert
+    ```
+
+    ```xml PackageReference
+    <PackageReference Include="VpnHood.Core.VpnAdapters.WinDivert" Version="*" />
+    ```
+    </CodeGroup>
+
+    **WinTun (alternative)**
+
+    <CodeGroup>
+    ```bash dotnet CLI
+    dotnet add package VpnHood.Core.VpnAdapters.WinTun
+    ```
+
+    ```xml PackageReference
+    <PackageReference Include="VpnHood.Core.VpnAdapters.WinTun" Version="*" />
+    ```
+    </CodeGroup>
+
+    <Note>
+      WinDivert requires the WinDivert kernel driver. The NuGet package bundles the driver binaries; no separate installation step is needed.
+    </Note>
+  </Tab>
+  <Tab title="Linux">
+    On Linux, VpnHood uses a TUN device through the kernel tun/tap interface.
+
+    <CodeGroup>
+    ```bash dotnet CLI
+    dotnet add package VpnHood.Core.VpnAdapters.LinuxTun
+    ```
+
+    ```xml PackageReference
+    <PackageReference Include="VpnHood.Core.VpnAdapters.LinuxTun" Version="*" />
+    ```
+    </CodeGroup>
+
+    <Note>
+      The process must have permission to open `/dev/net/tun`. Running as root or granting the `CAP_NET_ADMIN` capability is the typical approach.
+    </Note>
+  </Tab>
+  <Tab title="Android">
+    On Android, VpnHood uses the platform VpnService API. The adapter wraps the file descriptor returned by `VpnService.Builder.establish()`.
+
+    <CodeGroup>
+    ```bash dotnet CLI
+    dotnet add package VpnHood.Core.VpnAdapters.AndroidTun
+    ```
+
+    ```xml PackageReference
+    <PackageReference Include="VpnHood.Core.VpnAdapters.AndroidTun" Version="*" />
+    ```
+    </CodeGroup>
+
+    <Note>
+      Your `AndroidManifest.xml` must declare the `BIND_VPN_SERVICE` permission and include a `<service>` entry for your VpnService subclass.
+    </Note>
+  </Tab>
+</Tabs>
+
+## App Library
+
+If you want the full application skeleton (settings, profiles, diagnostics, ad support, country-level split tunneling), add `VpnHood.AppLib.App` instead of or in addition to `VpnHood.Core.Client`.
+
+<CodeGroup>
+```bash dotnet CLI
+dotnet add package VpnHood.AppLib.App
+```
+
+```xml PackageReference
+<PackageReference Include="VpnHood.AppLib.App" Version="*" />
+```
+</CodeGroup>
+
+The `VpnHoodApp` class in this package is a singleton that owns a `VpnHoodClient` internally and exposes higher-level connection management, user settings persistence, and event-driven state changes.
+
+## MAUI Support
+
+For .NET MAUI cross-platform apps, VpnHood provides a dedicated common package that integrates with the MAUI application lifecycle:
+
+<CodeGroup>
+```bash dotnet CLI
+dotnet add package VpnHood.AppLib.Maui.Common
+```
+
+```xml PackageReference
+<PackageReference Include="VpnHood.AppLib.Maui.Common" Version="*" />
+```
+</CodeGroup>
+
+<Tip>
+  MAUI apps still need the platform-specific adapter package for each target platform (WinDivert for Windows, AndroidTun for Android, etc.).
+</Tip>
+
+## Typical Package Combinations
+
+| Scenario | Packages |
+|---|---|
+| Low-level Windows integration | `VpnHood.Core.Client` + `VpnHood.Core.VpnAdapters.WinDivert` |
+| Low-level Linux integration | `VpnHood.Core.Client` + `VpnHood.Core.VpnAdapters.LinuxTun` |
+| Full consumer Android app | `VpnHood.AppLib.App` + `VpnHood.Core.VpnAdapters.AndroidTun` |
+| Cross-platform MAUI app | `VpnHood.AppLib.Maui.Common` + per-platform adapter packages |
+
+## Next Steps
+
+Once you have the packages installed, head to the configuration guide to set up your first connection.
+
+<Card title="Configuration" icon="sliders" href="/client/configuration">
+  Configure ClientOptions with your access key and connection settings
+</Card>
